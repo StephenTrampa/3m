@@ -3,7 +3,7 @@
 Klikací fakturační nástroj pro tvorbu dokladů z ceníku prací, tisk do PDF a ukládání faktur do Supabase.
 
 ## Vývoj
-
+yes
 ```bash
 bun install
 bun run dev
