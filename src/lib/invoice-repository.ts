@@ -126,6 +126,9 @@ export async function loadInvoice(id: string) {
 
 export async function saveInvoice(draft: InvoiceDraft, user: User) {
   assertInvoiceDraftInvariant(draft, "invoice save")
+  if (calculateTotal(draft.lines) < 0) {
+    throw new Error("Odpočty nesmí převýšit celkovou částku faktury.")
+  }
 
   const supabase = getSupabaseClient()
   const invoicePayload = toInvoicePayload(draft, user)

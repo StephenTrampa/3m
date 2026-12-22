@@ -48,6 +48,7 @@ import {
 } from "lucide-react"
 
 import { InvoiceDocument } from "@/components/invoice-document"
+import { createInvoicePdf } from "@/lib/invoice-pdf"
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -305,13 +306,6 @@ function getInvoiceValidationIssues(
         detail: "Množství musí být větší než nula.",
       })
     }
-
-    if (line.unitPrice < 0) {
-      issues.push({
-        label: rowLabel,
-        detail: "Cena nesmí být záporná.",
-      })
-    }
   })
 
   if (total <= 0) {
@@ -370,6 +364,16 @@ function App() {
   )
   const [view, setView] = useState<AppView>("dashboard")
   const [previewVisible, setPreviewVisible] = useState(false)
+  const [pdfDownload, setPdfDownload] = useState<{ url: string; name: string } | null>(null)
+  useEffect(() => {
+    return () => {
+      if (pdfDownload) URL.revokeObjectURL(pdfDownload.url)
+    }
+  }, [pdfDownload])
+  function changePreviewVisible(next: boolean) {
+    setPdfDownload(null)
+    setPreviewVisible(next)
+  }
   const [showExportIssues, setShowExportIssues] = useState(false)
   const [mobileBasicsOpen, setMobileBasicsOpen] = useState(false)
   const [customerDetailsOpen, setCustomerDetailsOpen] = useState(false)
@@ -810,7 +814,7 @@ function App() {
       setSyncing(true)
       applySyncedDraft(await loadInvoice(id))
       setView("editor")
-      setPreviewVisible(false)
+      changePreviewVisible(false)
       setShowExportIssues(false)
       notify({
         title: "Faktura načtena",
@@ -1002,7 +1006,7 @@ function App() {
 
   async function handleMarkCurrentSent() {
     if (invoiceValidationIssues.length > 0) {
-      setPreviewVisible(false)
+      changePreviewVisible(false)
       setShowExportIssues(true)
       notify({
         title: "Fakturu zatím nejde označit jako odeslanou",
@@ -1055,7 +1059,7 @@ function App() {
   async function handleExportInvoice() {
     const supplierIssues = getSupplierValidationIssues(supplierSettings)
     if (supplierIssues.length > 0) {
-      setPreviewVisible(false)
+      changePreviewVisible(false)
       handleOpenSettings()
       notify({
         title: "Doplň údaje dodavatele",
@@ -1066,7 +1070,7 @@ function App() {
     }
 
     if (invoiceValidationIssues.length > 0) {
-      setPreviewVisible(false)
+      changePreviewVisible(false)
       setShowExportIssues(true)
       notify({
         title: "Fakturu zatím nejde exportovat",
@@ -1079,7 +1083,7 @@ function App() {
     setShowExportIssues(false)
 
     if (!previewVisible) {
-      setPreviewVisible(true)
+      changePreviewVisible(true)
       notify({
         title: "Zkontroluj náhled",
         description:
@@ -1106,29 +1110,39 @@ function App() {
       return
     }
 
-    if (!user) {
+    const container = document.getElementById("invoice-print")
+    if (!container) return
+    setSyncing(true)
+    setPdfDownload(null)
+    try {
+      const pdf = await createInvoicePdf(container)
+      const download = { url: URL.createObjectURL(pdf), name: buildInvoicePdfFileName(draft) }
+      setPdfDownload(download)
+      const link = document.createElement("a")
+      link.href = download.url
+      link.download = download.name
+      document.body.append(link)
+      link.click()
+      link.remove()
       notify({
-        title: "Export bez databázového záznamu",
-        description:
-          "Tisk se spustí, ale stav exportu se uloží až u přihlášené a uložené faktury.",
+        title: "PDF je připravené",
+        description: "Pokud se soubor nestáhl automaticky, použij Stáhnout PDF v náhledu.",
       })
-      printInvoicePdf(draft)
+    } catch (error) {
+      showError("Vytvoření PDF selhalo", error)
+      setSyncing(false)
       return
     }
 
     try {
-      setSyncing(true)
-      const savedDraft = await saveInvoice(draft, user)
-      const exportedDraft = await markInvoiceExported(savedDraft.id!)
-      applySyncedDraft(exportedDraft)
-      await refreshSavedInvoices()
-      notify({
-        title: "Faktura označena jako exportovaná",
-        description: `Doklad ${exportedDraft.invoiceNumber} má uložený čas exportu. Název PDF: ${buildInvoicePdfFileName(exportedDraft)}`,
-      })
-      printInvoicePdf(exportedDraft)
+      if (user) {
+        const savedDraft = await saveInvoice(draft, user)
+        const exportedDraft = await markInvoiceExported(savedDraft.id!)
+        applySyncedDraft(exportedDraft)
+        await refreshSavedInvoices()
+      }
     } catch (error) {
-      showError("Export faktury selhal", error)
+      showError("PDF je připravené, ale zápis exportu do databáze selhal", error)
     } finally {
       setSyncing(false)
     }
@@ -1147,7 +1161,7 @@ function App() {
     }
     applySyncedDraft(nextDraft)
     setView("editor")
-    setPreviewVisible(false)
+    changePreviewVisible(false)
     setShowExportIssues(false)
     notify({
       title: "Nová faktura",
@@ -1185,7 +1199,7 @@ function App() {
         lastRemindedAt: null,
       })
       setView("editor")
-      setPreviewVisible(false)
+      changePreviewVisible(false)
       setShowExportIssues(false)
       notify({
         title: "Faktura duplikována",
@@ -1245,7 +1259,7 @@ function App() {
           variant="outline"
           size="icon"
           aria-label={previewVisible ? "Skrýt náhled" : "Zobrazit náhled"}
-          onClick={() => setPreviewVisible((current) => !current)}
+          onClick={() => changePreviewVisible(!previewVisible)}
         >
           {previewVisible ? <EyeOffIcon /> : <EyeIcon />}
         </Button>
@@ -1334,7 +1348,7 @@ function App() {
             <Button
               variant="outline"
               size="icon"
-              onClick={() => setPreviewVisible((current) => !current)}
+              onClick={() => changePreviewVisible(!previewVisible)}
             >
               {previewVisible ? <EyeOffIcon /> : <EyeIcon />}
             </Button>
@@ -2164,6 +2178,7 @@ function App() {
               lines={draft.lines}
               total={total}
               onAddCustomLine={() => addLine(createEmptyLine())}
+              onAddDeduction={() => addLine({ ...createEmptyLine(), description: "Odpočet", unitPrice: -0 })}
               onRemoveLine={removeLine}
               onUpdateLine={updateLine}
             />
@@ -2174,11 +2189,12 @@ function App() {
         <InvoicePreviewOverlay
           draft={draft}
           fileName={exportFileName}
+          pdfDownload={pdfDownload}
           isExporting={syncing}
           qrDataUrl={qrImage.value === paymentQrString ? qrImage.url : ""}
           supplierSettings={supplierSettings}
           total={total}
-          onClose={() => setPreviewVisible(false)}
+          onClose={() => changePreviewVisible(false)}
           onExport={handleExportInvoice}
         />
       ) : null}
@@ -2187,6 +2203,7 @@ function App() {
         isSyncing={syncing}
         lines={draft.lines}
         onAddCustomLine={() => addLine(createEmptyLine())}
+        onAddDeduction={() => addLine({ ...createEmptyLine(), description: "Odpočet", unitPrice: -0 })}
         onExport={handleExportInvoice}
         onRemoveLine={removeLine}
         onSave={handleSaveInvoice}
@@ -2197,15 +2214,45 @@ function App() {
   )
 }
 
+function SignedPriceInput({ value, onChange }: { value: number; onChange: (value: number) => void }) {
+  const negative = value < 0 || Object.is(value, -0)
+  const [editing, setEditing] = useState<string | null>(null)
+  return (
+    <div className="flex min-w-0 flex-1 items-center gap-1">
+      <Button type="button" size="icon-sm" variant={negative ? "secondary" : "outline"}
+        aria-label={negative ? "Změnit na kladnou cenu" : "Změnit na odpočet"}
+        aria-pressed={negative} onClick={() => onChange(-value)}>
+        {negative ? "−" : "+"}
+      </Button>
+      <Input inputMode="decimal" aria-label="Cena za jednotku" className="text-right"
+        value={editing ?? Math.abs(value)}
+        onFocus={(event) => {
+          setEditing(String(Math.abs(value)))
+          event.target.select()
+        }}
+        onBlur={() => setEditing(null)}
+        onChange={(event) => {
+          const raw = event.target.value
+          if (!/^-?\d*(?:[.,]\d{0,2})?$/.test(raw)) return
+          setEditing(raw.replace(/^-/, ""))
+          const amount = Math.abs(normalizeMoneyInput(raw))
+          onChange(negative || raw.trim().startsWith("-") ? -amount : amount)
+        }} />
+    </div>
+  )
+}
+
 function InvoiceLinesEditor({
   lines,
   onAddCustomLine,
+  onAddDeduction,
   onRemoveLine,
   onUpdateLine,
   total,
 }: {
   lines: InvoiceLine[]
   onAddCustomLine: () => void
+  onAddDeduction: () => void
   onRemoveLine: (id: string) => void
   onUpdateLine: (id: string, changes: Partial<InvoiceLine>) => void
   total: number
@@ -2218,10 +2265,16 @@ function InvoiceLinesEditor({
           Tady vidíš a upravuješ všechno, co půjde na fakturu.
         </CardDescription>
         <CardAction>
-          <Button variant="outline" onClick={onAddCustomLine}>
-            <FilePlus2Icon data-icon="inline-start" />
-            Vlastní
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" onClick={onAddCustomLine}>
+              <FilePlus2Icon data-icon="inline-start" />
+              Vlastní
+            </Button>
+            <Button variant="outline" onClick={onAddDeduction}>
+              <MinusIcon data-icon="inline-start" />
+              Odpočet
+            </Button>
+          </div>
         </CardAction>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
@@ -2351,17 +2404,7 @@ function InvoiceLinesEditor({
                         })
                       }
                     />
-                    <Input
-                      inputMode="decimal"
-                      value={line.unitPrice}
-                      aria-label="Cena za jednotku"
-                      className="min-w-0 flex-1 text-right"
-                      onChange={(event) =>
-                        onUpdateLine(line.id, {
-                          unitPrice: normalizeMoneyInput(event.target.value),
-                        })
-                      }
-                    />
+                    <SignedPriceInput value={line.unitPrice} onChange={(unitPrice) => onUpdateLine(line.id, { unitPrice })} />
                   </div>
                   <div className="flex items-center justify-between text-xs text-muted-foreground">
                     <span>
@@ -2439,16 +2482,7 @@ function InvoiceLinesEditor({
                       />
                     </TableCell>
                     <TableCell>
-                      <Input
-                        inputMode="decimal"
-                        value={line.unitPrice}
-                        className="text-right"
-                        onChange={(event) =>
-                          onUpdateLine(line.id, {
-                            unitPrice: normalizeMoneyInput(event.target.value),
-                          })
-                        }
-                      />
+                      <SignedPriceInput value={line.unitPrice} onChange={(unitPrice) => onUpdateLine(line.id, { unitPrice })} />
                     </TableCell>
                     <TableCell className="text-right font-medium">
                       {formatCurrency(line.quantity * line.unitPrice)}
@@ -4175,6 +4209,7 @@ function SavedInvoicesCard({
 function InvoicePreviewOverlay({
   draft,
   fileName,
+  pdfDownload,
   isExporting,
   onClose,
   onExport,
@@ -4184,6 +4219,7 @@ function InvoicePreviewOverlay({
 }: {
   draft: InvoiceDraft
   fileName: string
+  pdfDownload: { url: string; name: string } | null
   isExporting: boolean
   onClose: () => void
   onExport: () => void
@@ -4205,7 +4241,7 @@ function InvoicePreviewOverlay({
           <p className="truncate text-sm text-muted-foreground">{fileName}</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" onClick={onClose} disabled={isExporting}>
             <EyeOffIcon data-icon="inline-start" />
             Zavřít náhled
           </Button>
@@ -4213,6 +4249,11 @@ function InvoicePreviewOverlay({
             <PrinterIcon data-icon="inline-start" />
             {isExporting ? "Exportuji" : "Export / PDF"}
           </Button>
+          {pdfDownload && (
+            <Button asChild variant="outline">
+              <a href={pdfDownload.url} download={pdfDownload.name}>Stáhnout PDF</a>
+            </Button>
+          )}
           {buildReminderMailtoHrefForDraft(draft, supplierSettings.name) ? (
             <Button variant="outline" asChild>
               <a href={buildReminderMailtoHrefForDraft(draft, supplierSettings.name)!}>
@@ -4245,6 +4286,7 @@ function MobileEditorActionBar({
   isSyncing,
   lines,
   onAddCustomLine,
+  onAddDeduction,
   onExport,
   onRemoveLine,
   onSave,
@@ -4255,6 +4297,7 @@ function MobileEditorActionBar({
   isSyncing: boolean
   lines: InvoiceLine[]
   onAddCustomLine: () => void
+  onAddDeduction: () => void
   onExport: () => void
   onRemoveLine: (id: string) => void
   onSave: () => void
@@ -4304,6 +4347,7 @@ function MobileEditorActionBar({
                 lines={lines}
                 total={total}
                 onAddCustomLine={onAddCustomLine}
+                onAddDeduction={onAddDeduction}
                 onRemoveLine={onRemoveLine}
                 onUpdateLine={onUpdateLine}
               />
@@ -4328,27 +4372,6 @@ function MobileEditorActionBar({
   )
 }
 
-
-function printInvoicePdf(draft: InvoiceDraft) {
-  const previousTitle = document.title
-  const pdfTitle = buildInvoicePdfFileName(draft).replace(/\.pdf$/i, "")
-  let didRestoreTitle = false
-
-  function restoreTitle() {
-    if (didRestoreTitle) {
-      return
-    }
-
-    didRestoreTitle = true
-    document.title = previousTitle
-    window.removeEventListener("afterprint", restoreTitle)
-  }
-
-  document.title = pdfTitle
-  window.addEventListener("afterprint", restoreTitle, { once: true })
-  window.print()
-  window.setTimeout(restoreTitle, 3000)
-}
 
 function createInvoiceStats(invoices: InvoiceSummary[]) {
   const now = new Date()
