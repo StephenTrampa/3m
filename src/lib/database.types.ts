@@ -41,6 +41,8 @@ export type Database = {
           crm_job_id: string | null
           crm_start_date: string | null
           crm_planned_work: string | null
+          crm_import_source: "calendar" | "email" | null
+          crm_evidence_ref: string | null
           created_at: string
           updated_at: string
         }
@@ -75,6 +77,8 @@ export type Database = {
           crm_job_id?: string | null
           crm_start_date?: string | null
           crm_planned_work?: string | null
+          crm_import_source?: "calendar" | "email" | null
+          crm_evidence_ref?: string | null
           created_at?: string
           updated_at?: string
         }
@@ -109,6 +113,8 @@ export type Database = {
           crm_job_id?: string | null
           crm_start_date?: string | null
           crm_planned_work?: string | null
+          crm_import_source?: "calendar" | "email" | null
+          crm_evidence_ref?: string | null
           created_at?: string
           updated_at?: string
         }

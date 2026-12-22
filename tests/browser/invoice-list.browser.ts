@@ -108,6 +108,7 @@ test("reorder collapsed invoice groups and persist order; source filter stays in
   await expect(groups).toHaveCount(1)
   await page.getByTestId("fold-invoices-Koncept").click()
   await expect(page.locator("li").getByText("Automaticky z CRM",{exact:true})).toBeVisible()
+  await expect(page.locator("li").getByText("Z e-mailu",{exact:true})).toBeVisible()
   await page.getByLabel("Původ").selectOption("all")
   await expect(groups.last()).toHaveAttribute("data-reorder-item","Zaplaceno")
 })

@@ -98,5 +98,14 @@ fakturačních položek. Opakování vrátí existující doklad, nepřepíše j
 Při shodě s názvem ručně vystavené faktury funkce vyžaduje kontrolu.
 Kopie původního konceptu není automaticky označená jako CRM import.
 Neodesílá e-mail, nevystavuje fakturu ani nepropisuje plánované úkony do cen.
-Přímé napojení a denní spouštění vyžaduje ověřený přístup ke kalendáři CRM
-a potvrzený způsob autentizace; zatím není aktivní.
+Pro kontrolu na pozadí je k dispozici neveřejná funkce
+`invoice_automation.import_crm_draft`, určená výhradně pro již autorizovaný
+administrativní databázový konektor. Nepřidává veřejné rozhraní ani přístup
+běžným uživatelům. Eviduje zdroj kalendář/e-mail a identifikátor důkazu.
+Přijímá pouze potvrzené zakázky zahajované dnes; před voláním musí kontrolní
+proces ověřit vlastníka, původ události a stabilní číslo CRM zakázky.
+Na možnou shodu s dřívějším ručním dokladem upozorní a nic nevytváří.
+Opakovaná návštěva se stejným číslem CRM nezakládá další doklad automaticky.
+Obnovené propojení CRM s Google Kalendářem přenáší nové a upravené události.
+Odeslané připomínky CRM v Gmailu jsou nezávislým záložním zdrojem.
+Samotná databázová funkce nic neplánuje; vyžaduje aktivní kontrolní automatizaci.

@@ -1851,7 +1851,7 @@ function App() {
           </CardHeader>
           <CardContent className="flex flex-col gap-5">
             {draft.crm && <div className="invoice-crm-details min-w-0 rounded-lg border p-3 text-sm">
-              <CrmSourceBadge />
+              <CrmSourceBadge source={draft.crm.source} />
               <p className="mt-2 break-words">Zakázka CRM: {draft.crm.jobId}{draft.crm.startDate ? ` · Zahájení ${formatDate(draft.crm.startDate)}` : ""}</p>
               {draft.crm.plannedWork && <p className="mt-2 whitespace-pre-wrap break-words">{draft.crm.plannedWork}</p>}
               {draft.status === "draft" && <p className="mt-2 text-xs text-muted-foreground">Plánované práce nejsou potvrzené výkony. Doplň skutečné položky před dokončením faktury.</p>}
@@ -3781,8 +3781,11 @@ function SortHeader({
   )
 }
 
-function CrmSourceBadge() {
-  return <Badge variant="outline" className="invoice-crm-badge">Automaticky z CRM</Badge>
+function CrmSourceBadge({source}: {source?: "calendar" | "email" | null}) {
+  return <span className="inline-flex max-w-full flex-wrap items-center gap-1">
+    <Badge variant="outline" className="invoice-crm-badge">Automaticky z CRM</Badge>
+    {source && <Badge variant="outline" className="whitespace-normal">{source === "email" ? "Z e-mailu" : "Z kalendáře"}</Badge>}
+  </span>
 }
 
 export function SavedInvoicesCard({
@@ -3939,7 +3942,7 @@ export function SavedInvoicesCard({
                         <Badge variant={statusBadgeVariant} className="invoice-state-badge">
                           {statusLabel}
                         </Badge>
-                        {invoice.crm_job_id && <CrmSourceBadge />}
+                        {invoice.crm_job_id && <CrmSourceBadge source={invoice.crm_import_source} />}
                         {invoice.hidden_at && <Badge variant="outline">Skrytá</Badge>}
                         {invoice.google_drive_file_id && <Badge variant="outline">Na Disku</Badge>}
                         {invoice.sent_at && <span className="text-xs">Odesláno {formatDateTime(invoice.sent_at)}</span>}
@@ -4195,7 +4198,7 @@ export function SavedInvoicesCard({
                               <Badge variant={statusBadgeVariant} className="invoice-state-badge">
                                 {statusLabel}
                               </Badge>
-                              {invoice.crm_job_id && <div className="mt-1"><CrmSourceBadge /></div>}
+                              {invoice.crm_job_id && <div className="mt-1"><CrmSourceBadge source={invoice.crm_import_source} /></div>}
                               {invoice.hidden_at && <span className="block text-xs">Skrytá</span>}
                               {invoice.sent_at && <span className="block text-xs">{formatDateTime(invoice.sent_at)}</span>}
                               {invoice.google_drive_file_id && <a className="block text-xs underline" target="_blank" rel="noreferrer" onClick={e=>e.stopPropagation()} href={`https://drive.google.com/open?id=${encodeURIComponent(invoice.google_drive_file_id)}`}>PDF na Disku</a>}

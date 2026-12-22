@@ -47,6 +47,7 @@ export type InvoiceSummary = Pick<
   | "crm_job_id"
   | "crm_start_date"
   | "crm_planned_work"
+  | "crm_import_source"
 >
 
 type InvoiceWithLines = InvoiceRow & {
@@ -88,7 +89,7 @@ export async function listInvoices() {
   const { data, error } = await supabase
     .from("invoices")
     .select(
-      "id, invoice_number, customer_name, contact_name, contact_email, contact_phone, issue_date, due_date, project_title, project_subtitle, status, paid_at, total_amount, exported_at, export_count, last_reminded_at, updated_at, hidden_at, sent_at, google_drive_file_id, gmail_draft_id, gmail_message_key, google_account, crm_job_id, crm_start_date, crm_planned_work"
+      "id, invoice_number, customer_name, contact_name, contact_email, contact_phone, issue_date, due_date, project_title, project_subtitle, status, paid_at, total_amount, exported_at, export_count, last_reminded_at, updated_at, hidden_at, sent_at, google_drive_file_id, gmail_draft_id, gmail_message_key, google_account, crm_job_id, crm_start_date, crm_planned_work, crm_import_source"
     )
     .order("issue_date", { ascending: false })
     .order("updated_at", { ascending: false })
@@ -370,7 +371,7 @@ function fromInvoiceRow(row: InvoiceWithLines): InvoiceDraft {
 
   const draft: InvoiceDraft = {
     id: row.id,
-    crm: row.crm_job_id ? {jobId: row.crm_job_id, startDate: row.crm_start_date, plannedWork: row.crm_planned_work} : undefined,
+    crm: row.crm_job_id ? {jobId: row.crm_job_id, startDate: row.crm_start_date, plannedWork: row.crm_planned_work, source: row.crm_import_source} : undefined,
     invoiceNumber: row.invoice_number,
     issueDate: row.issue_date,
     dueDate: row.due_date,
