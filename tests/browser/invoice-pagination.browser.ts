@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test"
-import { createDefaultDraft } from "../../src/lib/invoice"
+import { readFile } from "node:fs/promises"
+import * as QRCode from "qrcode"
+import { createDefaultDraft, calculateTotal, buildPaymentQrString } from "../../src/lib/invoice"
 
 const supplierSettings = {
   name: "Testovací dodavatel",
@@ -157,4 +159,30 @@ test("příliš dlouhé záhlaví zobrazí chybu místo oříznuté faktury", as
   )
   await expect(page.getByRole("status")).toContainText("příliš dlouhé")
   await expect(page.locator("#invoice-print > article")).toHaveCount(0)
+})
+
+test("přímé stažení A4 PDF s odpočtem na mobilu", async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const props = fixture(2)
+  props.draft.lines = [
+    { ...props.draft.lines[0], description: "Elektromontáž FVE", unitPrice: 18350 },
+    { ...props.draft.lines[1], description: "Odpočet", unitPrice: -4000 },
+  ]
+  props.total = calculateTotal(props.draft.lines)
+  expect(props.total).toBe(14350)
+  const qr = buildPaymentQrString(props.draft, props.total, props.supplierSettings.iban)
+  expect(qr).toContain("AM:14350.00")
+  props.qrDataUrl = await QRCode.toDataURL(qr, { errorCorrectionLevel: "M", margin: 4, width: 440 })
+  await render(page, props)
+  await expect(page.locator("#invoice-print .invoice-total")).toContainText("14")
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.evaluate(() => window.dispatchEvent(new Event("invoice:download"))),
+  ])
+  const target = testInfo.outputPath("direct-invoice.pdf")
+  await download.saveAs(target)
+  const bytes = await readFile(target)
+  expect(bytes.subarray(0, 5).toString()).toBe("%PDF-")
+  expect(bytes.toString("latin1").match(/\/Type \/Page\b/g)).toHaveLength(1)
+  expect(bytes.length).toBeGreaterThan(10000)
 })

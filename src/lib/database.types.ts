@@ -32,6 +32,12 @@ export type Database = {
           exported_at: string | null
           export_count: number
           last_reminded_at: string | null
+          hidden_at: string | null
+          sent_at: string | null
+          google_drive_file_id: string | null
+          gmail_draft_id: string | null
+          gmail_message_key: string | null
+          google_account: string | null
           created_at: string
           updated_at: string
         }
@@ -57,6 +63,12 @@ export type Database = {
           exported_at?: string | null
           export_count?: number
           last_reminded_at?: string | null
+          hidden_at?: string | null
+          sent_at?: string | null
+          google_drive_file_id?: string | null
+          gmail_draft_id?: string | null
+          gmail_message_key?: string | null
+          google_account?: string | null
           created_at?: string
           updated_at?: string
         }
@@ -82,6 +94,12 @@ export type Database = {
           exported_at?: string | null
           export_count?: number
           last_reminded_at?: string | null
+          hidden_at?: string | null
+          sent_at?: string | null
+          google_drive_file_id?: string | null
+          gmail_draft_id?: string | null
+          gmail_message_key?: string | null
+          google_account?: string | null
           created_at?: string
           updated_at?: string
         }

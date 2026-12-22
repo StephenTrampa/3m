@@ -38,6 +38,12 @@ export type InvoiceSummary = Pick<
   | "export_count"
   | "last_reminded_at"
   | "updated_at"
+  | "hidden_at"
+  | "sent_at"
+  | "google_drive_file_id"
+  | "gmail_draft_id"
+  | "gmail_message_key"
+  | "google_account"
 >
 
 type InvoiceWithLines = InvoiceRow & {
@@ -79,7 +85,7 @@ export async function listInvoices() {
   const { data, error } = await supabase
     .from("invoices")
     .select(
-      "id, invoice_number, customer_name, contact_name, contact_email, contact_phone, issue_date, due_date, project_title, project_subtitle, status, paid_at, total_amount, exported_at, export_count, last_reminded_at, updated_at"
+      "id, invoice_number, customer_name, contact_name, contact_email, contact_phone, issue_date, due_date, project_title, project_subtitle, status, paid_at, total_amount, exported_at, export_count, last_reminded_at, updated_at, hidden_at, sent_at, google_drive_file_id, gmail_draft_id, gmail_message_key, google_account"
     )
     .order("issue_date", { ascending: false })
     .order("updated_at", { ascending: false })
@@ -287,6 +293,7 @@ export async function markInvoiceSent(id: string) {
     .from("invoices")
     .update({
       status: "issued",
+      sent_at: new Date().toISOString(),
     })
     .eq("id", id)
     .select("*, invoice_lines(*)")
@@ -432,4 +439,22 @@ function toDateInput(date: Date) {
   const day = String(date.getDate()).padStart(2, "0")
 
   return `${year}-${month}-${day}`
+}
+
+
+export async function setInvoiceHidden(id: string, hidden: boolean) {
+  const { error } = await getSupabaseClient().from("invoices")
+    .update({ hidden_at: hidden ? new Date().toISOString() : null }).eq("id", id).select("id").single()
+  if (error) throw error
+}
+
+export async function saveInvoiceGoogleDelivery(id: string, changes: Pick<Database["public"]["Tables"]["invoices"]["Update"], "google_drive_file_id" | "gmail_draft_id" | "gmail_message_key" | "google_account">) {
+  const { error } = await getSupabaseClient().from("invoices").update(changes).eq("id", id).select("id").single()
+  if (error) throw error
+}
+
+export async function confirmGoogleSent(id: string, sentAt: string) {
+  const { error } = await getSupabaseClient().from("invoices")
+    .update({ status: "issued", sent_at: sentAt }).eq("id", id).in("status", ["draft", "issued", "overdue"])
+  if (error) throw error
 }

@@ -45,3 +45,26 @@ bun run test:browser
 
 Testy spouštějí vlastní lokální Vite server a pracují se syntetickými daty bez
 připojení k Supabase. Výstupní PDF jsou v ignorovaném adresáři `test-results/`.
+
+## Gmail a Google Disk
+
+Pro E-mail s PDF nastav veřejné ID OAuth klienta typu Web application v
+`VITE_GOOGLE_CLIENT_ID` nebo jej zadej v aplikaci při prvním použití.
+V projektu Google Cloud povol Gmail API a Google Drive API, v OAuth consent screen
+povol příslušný účet a do Authorized JavaScript origins přidej
+`https://3m-blond.vercel.app`. Aplikace požádá o gmail.compose, gmail.readonly a
+drive.file. Nikdy nezadávej client secret do frontendu. Přístupový token je pouze
+v paměti prohlížeče; při vypršení připoj účet znovu tlačítkem Ověřit odeslání v Gmailu.
+
+E-mail vytváří koncept s PDF a příjemcem fakturace@3menergy.cz; nic sám neodesílá.
+PDF předběžně archivuje na Disk; po návratu z Gmailu kontroluje odeslanou zprávu
+podle jejího Message-ID a názvu přílohy. Pokud ji najde, archivuje skutečně
+odeslanou přílohu a eviduje datum odeslání. Kontrola probíhá při návratu do
+otevřené aplikace a po 30 sekundách s platným tokenem; po zavření aplikace
+neprobíhá. Pokud Gmail přepíše Message-ID nebo uživatel změní název přílohy,
+automatická kontrola ji nemusí najít. Koncept je dostupný v Gmailu ve složce
+Koncepty, i pokud prohlížeč zablokuje automatické otevření nové karty.
+
+Přehled faktur nabízí trvalé ruční skrytí, výchozí filtr aktivních faktur
+(nezobrazuje zaplacené), všechny stavy a řazení na mobilu i počítači. Filtry
+se pamatují v prohlížeči. Skrytí nemění stav ani částky a nezahrnuje mazání.

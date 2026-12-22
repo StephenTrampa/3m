@@ -671,3 +671,15 @@
 :is(.dark) .invoice-row-cancelled {
   background-color: oklch(0.4 0.01 260 / 0.15);
 }
+
+/* Explicit state accents remain visible on both desktop rows and mobile cards. */
+.invoice-row-draft { --invoice-state: #64748b; background-color: color-mix(in srgb, #64748b 9%, transparent); }
+.invoice-row-ready { --invoice-state: #2563eb; background-color: color-mix(in srgb, #2563eb 10%, transparent); }
+.invoice-row-issued { --invoice-state: #c58a09; background-color: color-mix(in srgb, #eab308 12%, transparent); }
+.invoice-row-paid { --invoice-state: #16a34a; background-color: color-mix(in srgb, #16a34a 12%, transparent); }
+.invoice-row-overdue { --invoice-state: #dc2626; background-color: color-mix(in srgb, #dc2626 12%, transparent); }
+.invoice-row-cancelled { --invoice-state: #78716c; background-color: color-mix(in srgb, #78716c 8%, transparent); }
+:is(.dark) .invoice-row-draft { background-color: #64748b26; }
+:is(.dark) .invoice-row-issued { background-color: #eab30820; }
+[class*="invoice-row-"] { border-inline-start: 4px solid var(--invoice-state); }
+.invoice-state-badge { border: 1px solid var(--invoice-state); background: color-mix(in srgb, var(--invoice-state) 20%, var(--background)); color: var(--foreground); }
