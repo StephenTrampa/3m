@@ -2,6 +2,7 @@ import { useId, useState, type ReactNode } from "react"
 import { ChevronDownIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Card } from "@/components/ui/card"
+import { SectionDragHandle } from "@/components/reorderable-sections"
 
 /** Each panel keeps its own open/closed state; nothing is removed from the list. */
 export function CollapsibleSection({
@@ -36,7 +37,9 @@ export function CollapsibleSection({
   const Header = panel ? "h2" : "h3"
   const contents = (
     <>
-      <Header className="min-w-0">
+      <div className="invoice-fold-header">
+        <SectionDragHandle />
+        <Header className="min-w-0 flex-1">
         <button
           type="button"
           className="invoice-fold-heading"
@@ -54,7 +57,8 @@ export function CollapsibleSection({
           </span>
           <ChevronDownIcon aria-hidden="true" className={cn("size-5 shrink-0 transition-transform", !expanded && "-rotate-90")} />
         </button>
-      </Header>
+        </Header>
+      </div>
       <div id={id} hidden={!expanded} className="invoice-fold-body">
         {description && <p className="invoice-fold-description">{description}</p>}
         {children}

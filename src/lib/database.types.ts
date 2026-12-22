@@ -38,6 +38,9 @@ export type Database = {
           gmail_draft_id: string | null
           gmail_message_key: string | null
           google_account: string | null
+          crm_job_id: string | null
+          crm_start_date: string | null
+          crm_planned_work: string | null
           created_at: string
           updated_at: string
         }
@@ -69,6 +72,9 @@ export type Database = {
           gmail_draft_id?: string | null
           gmail_message_key?: string | null
           google_account?: string | null
+          crm_job_id?: string | null
+          crm_start_date?: string | null
+          crm_planned_work?: string | null
           created_at?: string
           updated_at?: string
         }
@@ -100,6 +106,9 @@ export type Database = {
           gmail_draft_id?: string | null
           gmail_message_key?: string | null
           google_account?: string | null
+          crm_job_id?: string | null
+          crm_start_date?: string | null
+          crm_planned_work?: string | null
           created_at?: string
           updated_at?: string
         }
@@ -247,7 +256,13 @@ export type Database = {
       }
     }
     Views: Record<string, never>
-    Functions: { increment_price_item_usage: { Args: { p_item_id: string }; Returns: number } }
+    Functions: {
+      increment_price_item_usage: { Args: { p_item_id: string }; Returns: number }
+      create_crm_invoice_draft: {
+        Args: { p_job_id: string; p_start_date: string; p_title: string; p_location: string; p_planned_work: string }
+        Returns: string | null
+      }
+    }
     Enums: Record<string, never>
     CompositeTypes: Record<string, never>
   }

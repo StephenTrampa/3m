@@ -49,6 +49,7 @@ import {
 
 import { InvoiceDocument } from "@/components/invoice-document"
 import { CollapsibleSection } from "@/components/collapsible-section"
+import { ReorderableSections } from "@/components/reorderable-sections"
 import { createInvoicePdf } from "@/lib/invoice-pdf"
 import { archiveInvoice, clearGoogleSession, connectGoogle, createGmailDraft, currentGoogleSession, findSentInvoice, gmailDraftUrl, invoiceMime } from "@/lib/google-invoice"
 
@@ -1318,6 +1319,7 @@ function App() {
       setDraft({
         ...loaded,
         id: undefined,
+        crm: undefined,
         invoiceNumber: nextNumber,
         issueDate,
         dueDate: due.toISOString().slice(0, 10),
@@ -1756,7 +1758,10 @@ function App() {
             <SettingsIcon data-icon="inline-start" />
             Nastavení dodavatele a účtu
           </Button>
-          <InvoiceStatsCard invoices={savedInvoices} />
+          {savedInvoices.some(inv=>inv.gmail_message_key && !inv.sent_at) && <Button variant="outline" onClick={()=>void checkGoogleSent(true)}><MailIcon/> Ověřit odeslání v Gmailu</Button>}
+          <ReorderableSections storageKey="dashboard-main" className="gap-3 md:gap-5" items={[
+            {id:"stats",label:"Přehled",content:<InvoiceStatsCard invoices={savedInvoices} />},
+            {id:"follow-up",label:"K řešení",content:
           <InvoiceFollowUpCard
             invoices={savedInvoices}
             supplierName={supplierSettings.name}
@@ -1765,8 +1770,8 @@ function App() {
             onCopyReminder={handleCopyReminder}
             onLoad={handleLoadInvoice}
             onTogglePaid={handleTogglePaid}
-          />
-          <BankTransactionsCard
+          />},
+            {id:"bank",label:"Platby z banky",content:<BankTransactionsCard
             importPreview={bankImportPreview}
             imports={bankTransactions}
             invoices={savedInvoices}
@@ -1779,9 +1784,8 @@ function App() {
             onLinkTransaction={handleLinkTransaction}
             onLoadInvoice={handleLoadInvoice}
             onMarkPaid={(invoiceId) => handleTogglePaid(invoiceId, true)}
-          />
-          {savedInvoices.some(inv=>inv.gmail_message_key && !inv.sent_at) && <Button variant="outline" onClick={()=>void checkGoogleSent(true)}><MailIcon/> Ověřit odeslání v Gmailu</Button>}
-          <SavedInvoicesCard
+          />},
+            {id:"saved-invoices",label:"Uložené faktury",content:<SavedInvoicesCard
             activeInvoiceId={draft.id}
             invoices={savedInvoices}
             isLoading={savedInvoicesLoading}
@@ -1792,7 +1796,8 @@ function App() {
             onLoad={handleLoadInvoice}
             onMarkSent={handleMarkSent}
             onTogglePaid={handleTogglePaid}
-          />
+          />},
+          ]} />
         </main>
       </AppShell>
     )
@@ -1845,6 +1850,12 @@ function App() {
             </CardAction>
           </CardHeader>
           <CardContent className="flex flex-col gap-5">
+            {draft.crm && <div className="invoice-crm-details min-w-0 rounded-lg border p-3 text-sm">
+              <CrmSourceBadge />
+              <p className="mt-2 break-words">Zakázka CRM: {draft.crm.jobId}{draft.crm.startDate ? ` · Zahájení ${formatDate(draft.crm.startDate)}` : ""}</p>
+              {draft.crm.plannedWork && <p className="mt-2 whitespace-pre-wrap break-words">{draft.crm.plannedWork}</p>}
+              {draft.status === "draft" && <p className="mt-2 text-xs text-muted-foreground">Plánované práce nejsou potvrzené výkony. Doplň skutečné položky před dokončením faktury.</p>}
+            </div>}
             {showExportIssues && invoiceValidationIssues.length > 0 ? (
               <Alert variant="destructive">
                 <AlertTitle>Před exportem oprav tyhle věci</AlertTitle>
@@ -2836,12 +2847,11 @@ function InvoiceFollowUpCard({
             Žádná odeslaná faktura není po splatnosti ani do týdne splatná.
           </div>
         ) : (
-          <div className="grid min-w-0 gap-2">
-            {(["overdue", "soon"] as const).map(group => {
+          <ReorderableSections storageKey="follow-up-groups" className="gap-2" items={ (["overdue", "soon"] as const).map(group => {
               const items = followUps.filter(item => item.urgency === group)
-              if (!items.length) return null
-              return <CollapsibleSection key={group} storageKey={`follow-up-${group}`}
-                title={group === "overdue" ? "Po splatnosti" : "Blíží se splatnost"}
+              const title=group === "overdue" ? "Po splatnosti" : "Blíží se splatnost"
+              return {id:group,label:title,hidden:items.length===0,content:items.length ? <CollapsibleSection storageKey={`follow-up-${group}`}
+                title={title}
                 className={group === "overdue" ? "invoice-row-overdue" : "invoice-row-issued"}
                 summary={<><Badge variant="outline">{items.length}</Badge><span className="font-medium tabular-nums">{formatCurrency(items.reduce((sum,item)=>sum+Number(item.invoice.total_amount),0))}</span></>}>
           <ul className="flex min-w-0 flex-col gap-2 p-2">
@@ -2958,9 +2968,8 @@ function InvoiceFollowUpCard({
               )
             })}
           </ul>
-              </CollapsibleSection>
-            })}
-          </div>
+              </CollapsibleSection> : null}
+            })} />
         )}
       </CardContent>
     </CollapsibleSection>
@@ -3772,6 +3781,10 @@ function SortHeader({
   )
 }
 
+function CrmSourceBadge() {
+  return <Badge variant="outline" className="invoice-crm-badge">Automaticky z CRM</Badge>
+}
+
 export function SavedInvoicesCard({
   activeInvoiceId,
   invoices,
@@ -3810,13 +3823,15 @@ export function SavedInvoicesCard({
   })
   const [sortDir, setSortDir] = useState<SortDir>(() => localStorage.getItem("invoice-sort-dir") === "asc" ? "asc" : "desc")
   const [visibility, setVisibility] = useState(() => localStorage.getItem("invoice-visibility") || "active")
+  const [sourceFilter, setSourceFilter] = useState(() => localStorage.getItem("invoice-source-filter") || "all")
   const [statusFilter, setStatusFilter] = useState(() => localStorage.getItem("invoice-status-filter") || "all")
   useEffect(() => {
     localStorage.setItem("invoice-sort-key", sortKey)
     localStorage.setItem("invoice-sort-dir", sortDir)
     localStorage.setItem("invoice-visibility", visibility)
     localStorage.setItem("invoice-status-filter", statusFilter)
-  }, [sortKey, sortDir, visibility, statusFilter])
+    localStorage.setItem("invoice-source-filter", sourceFilter)
+  }, [sortKey, sortDir, visibility, statusFilter, sourceFilter])
   const hiddenCount = invoices.filter(inv => inv.hidden_at || inv.status === "paid").length
 
   function handleSort(key: SortKey) {
@@ -3834,6 +3849,7 @@ export function SavedInvoicesCard({
       const hidden = Boolean(inv.hidden_at) || inv.status === "paid"
       return (visibility === "all" || (visibility === "hidden" ? hidden : !hidden))
         && (statusFilter === "all" || getInvoiceStatusLabel(inv) === statusFilter)
+        && (sourceFilter === "all" || (sourceFilter === "crm" ? Boolean(inv.crm_job_id) : !inv.crm_job_id))
     })
     const list = q
       ? visible.filter(
@@ -3844,7 +3860,8 @@ export function SavedInvoicesCard({
             (inv.project_subtitle ?? "")
               .toLocaleLowerCase("cs-CZ")
               .includes(q) ||
-            getInvoiceStatusLabel(inv).toLocaleLowerCase("cs-CZ").includes(q)
+            getInvoiceStatusLabel(inv).toLocaleLowerCase("cs-CZ").includes(q) ||
+            Boolean(inv.crm_job_id && (inv.crm_job_id.toLocaleLowerCase("cs-CZ").includes(q) || "automaticky z crm".includes(q)))
         )
       : visible
 
@@ -3869,7 +3886,7 @@ export function SavedInvoicesCard({
 
       return sortDir === "asc" ? cmp : -cmp
     })
-  }, [invoices, search, sortKey, sortDir, visibility, statusFilter])
+  }, [invoices, search, sortKey, sortDir, visibility, statusFilter, sourceFilter])
 
   function renderInvoiceList(items: InvoiceSummary[]) {
     return (
@@ -3922,6 +3939,7 @@ export function SavedInvoicesCard({
                         <Badge variant={statusBadgeVariant} className="invoice-state-badge">
                           {statusLabel}
                         </Badge>
+                        {invoice.crm_job_id && <CrmSourceBadge />}
                         {invoice.hidden_at && <Badge variant="outline">Skrytá</Badge>}
                         {invoice.google_drive_file_id && <Badge variant="outline">Na Disku</Badge>}
                         {invoice.sent_at && <span className="text-xs">Odesláno {formatDateTime(invoice.sent_at)}</span>}
@@ -4177,6 +4195,7 @@ export function SavedInvoicesCard({
                               <Badge variant={statusBadgeVariant} className="invoice-state-badge">
                                 {statusLabel}
                               </Badge>
+                              {invoice.crm_job_id && <div className="mt-1"><CrmSourceBadge /></div>}
                               {invoice.hidden_at && <span className="block text-xs">Skrytá</span>}
                               {invoice.sent_at && <span className="block text-xs">{formatDateTime(invoice.sent_at)}</span>}
                               {invoice.google_drive_file_id && <a className="block text-xs underline" target="_blank" rel="noreferrer" onClick={e=>e.stopPropagation()} href={`https://drive.google.com/open?id=${encodeURIComponent(invoice.google_drive_file_id)}`}>PDF na Disku</a>}
@@ -4273,7 +4292,7 @@ export function SavedInvoicesCard({
           ) : null}
         </div>
 
-        <div className="grid min-w-0 grid-cols-1 gap-2 min-[340px]:grid-cols-2 xl:grid-cols-5">
+        <div className="grid min-w-0 grid-cols-1 gap-2 min-[340px]:grid-cols-2 xl:grid-cols-6">
           <label className="grid min-w-0 gap-1 text-xs text-muted-foreground">Zobrazení
             <select className="h-10 w-full min-w-0 rounded-md border bg-background px-2 text-sm text-foreground" value={visibility} onChange={e => setVisibility(e.target.value)}>
               <option value="active">Aktivní</option><option value="all">Všechny</option><option value="hidden">Skryté / zaplacené ({hiddenCount})</option>
@@ -4282,6 +4301,11 @@ export function SavedInvoicesCard({
           <label className="grid min-w-0 gap-1 text-xs text-muted-foreground">Stav
             <select className="h-10 w-full min-w-0 rounded-md border bg-background px-2 text-sm text-foreground" value={statusFilter} onChange={e => { setStatusFilter(e.target.value); if (e.target.value === "Zaplaceno" && visibility === "active") setVisibility("all") }}>
               {["all","Koncept","Připraveno","Odesláno","Po splatnosti","Zaplaceno","Storno"].map(v => <option key={v} value={v}>{v === "all" ? "Všechny stavy" : v}</option>)}
+            </select>
+          </label>
+          <label className="grid min-w-0 gap-1 text-xs text-muted-foreground">Původ
+            <select className="h-10 w-full min-w-0 rounded-md border bg-background px-2 text-sm text-foreground" value={sourceFilter} onChange={e => setSourceFilter(e.target.value)}>
+              <option value="all">Všechny</option><option value="crm">Automaticky z CRM</option><option value="manual">Ručně / ostatní</option>
             </select>
           </label>
           <label className="grid min-w-0 gap-1 text-xs text-muted-foreground">Řadit podle
@@ -4315,17 +4339,14 @@ export function SavedInvoicesCard({
           </div>
         ) : (
           grouping === "flat" ? renderInvoiceList(filtered) : (
-            <div className="grid min-w-0 gap-3">
-              {["Po splatnosti", "Připraveno", "Odesláno", "Koncept", "Zaplaceno", "Storno"].map((status) => {
+            <ReorderableSections storageKey="invoice-status-groups" items={["Po splatnosti", "Připraveno", "Odesláno", "Koncept", "Zaplaceno", "Storno"].map((status) => {
                 const items = filtered.filter(inv => getInvoiceStatusLabel(inv) === status)
-                if (!items.length) return null
-                return <CollapsibleSection key={status} storageKey={`invoices-${status}`} title={status}
+                return {id:status,label:status,hidden:items.length===0,content:items.length ? <CollapsibleSection storageKey={`invoices-${status}`} title={status}
                   className={getInvoiceRowBgClass(items[0])}
                   summary={<><Badge variant="outline">{items.length}</Badge><span className="font-medium tabular-nums">{formatCurrency(items.reduce((sum,inv)=>sum+Number(inv.total_amount),0))}</span></>}>
                   <div className="min-w-0 p-2">{renderInvoiceList(items)}</div>
-                </CollapsibleSection>
-              })}
-            </div>
+                </CollapsibleSection> : null}
+              })} />
           )
         )}
       </CardContent>

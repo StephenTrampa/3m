@@ -82,3 +82,21 @@ evidovány. Každé další kliknutí na plus zvyšuje osobní čítač v datab�
 Odebrání položky čítač nezvyšuje. Shodné čítače zachovávají původní pořadí.
 V případě výpadku připojení zůstane místní pořadí, synchronizace neúspěšného
 kliku mezi zařízeními není zaručena.
+
+Oddíly lze přesunout za úchyt se šesti tečkami, i když jsou sbalené.
+Na klávesnici použij šipky, Home nebo End. Pořadí hlavních panelů a jednotlivých
+skupin se ukládá odděleně v prohlížeči; filtrování nemění skryté skupiny.
+
+## Koncepty z CRM — připravené rozhraní
+
+Modrý štítek „Automaticky z CRM“ a filtr Původ jsou oddělené od stavu faktury.
+Editor ukazuje ID zakázky, den zahájení a plán práce mimo samotné PDF.
+Funkce `create_crm_invoice_draft` vyžaduje přihlášeného vlastníka účtu a přijímá
+ověřené ID zakázky, den zahájení, název, místo a plán. Zakládá jediný prázdný
+koncept v den zahájení v časové zóně Europe/Prague, s nulovou částkou a bez
+fakturačních položek. Opakování vrátí existující doklad, nepřepíše jej.
+Při shodě s názvem ručně vystavené faktury funkce vyžaduje kontrolu.
+Kopie původního konceptu není automaticky označená jako CRM import.
+Neodesílá e-mail, nevystavuje fakturu ani nepropisuje plánované úkony do cen.
+Přímé napojení a denní spouštění vyžaduje ověřený přístup ke kalendáři CRM
+a potvrzený způsob autentizace; zatím není aktivní.
