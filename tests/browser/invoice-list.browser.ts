@@ -1,7 +1,9 @@
 import { test, expect } from "@playwright/test"
+
 test("desktop and mobile filters, states, sorting and reversible hide", async ({page})=>{
-  await page.setViewportSize({width:1200,height:800})
+  await page.setViewportSize({width:1440,height:900})
   await page.goto("/tests/browser/invoice-list.html")
+  await page.getByLabel("Oddíly").selectOption("flat")
   const table=page.locator("table")
   await expect(table.getByText("Beta")).toHaveCount(0)
   await expect(table.getByText("Koncept")).toBeVisible()
@@ -33,3 +35,47 @@ test("desktop and mobile filters, states, sorting and reversible hide", async ({
   await page.reload()
   await expect(page.getByLabel("Řadit podle")).toHaveValue("total_amount")
 })
+
+test("status and whole-panel folding keeps headers and restores the display",async({page})=>{
+  await page.setViewportSize({width:390,height:844})
+  await page.goto("/tests/browser/invoice-list.html")
+  const overdue=page.getByTestId("fold-invoices-Po splatnosti")
+  const group=overdue.locator("xpath=../..")
+  await expect(overdue).toHaveAttribute("aria-expanded","true")
+  await expect(group.locator("li").filter({hasText:"Gama"})).toBeVisible()
+  await overdue.click()
+  await expect(overdue).toHaveAttribute("aria-expanded","false")
+  await expect(overdue).toBeVisible()
+  await expect(group.locator("li").filter({hasText:"Gama"})).not.toBeVisible()
+  const collapsedHeight=await group.evaluate(el=>el.getBoundingClientRect().height)
+  expect(collapsedHeight).toBeLessThan(95)
+  await page.reload()
+  await expect(overdue).toHaveAttribute("aria-expanded","false")
+  await overdue.click()
+  await expect(group.locator("li").filter({hasText:"Gama"})).toBeVisible()
+  const panel=page.getByTestId("fold-saved-invoices")
+  await panel.click()
+  await expect(panel).toBeVisible()
+  await expect(overdue).not.toBeVisible()
+  await panel.click()
+  await expect(overdue).toBeVisible()
+})
+
+for(const width of [320,375,390,768,1024,1280,1440]){
+  test(`no document-level horizontal overflow at ${width}px`,async({page})=>{
+    await page.setViewportSize({width,height:900})
+    await page.goto("/tests/browser/invoice-list.html")
+    await page.getByLabel("Zobrazení").selectOption("all")
+    await expect(page.getByTestId("fold-invoices-Po splatnosti")).toBeVisible()
+    const result=await page.evaluate(()=>{
+      const body=document.documentElement
+      const headers=Array.from(document.querySelectorAll(".invoice-fold-heading")).filter(el=>el.getBoundingClientRect().width>0)
+      return { overflow:body.scrollWidth-body.clientWidth, headers:headers.map(el=>({
+        overflow:el.scrollWidth-el.clientWidth,
+        width:el.getBoundingClientRect().width
+      }))}
+    })
+    expect(result.overflow).toBeLessThanOrEqual(1)
+    for(const header of result.headers) expect(header.overflow).toBeLessThanOrEqual(1)
+  })
+}

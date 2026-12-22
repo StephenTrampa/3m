@@ -48,6 +48,7 @@ import {
 } from "lucide-react"
 
 import { InvoiceDocument } from "@/components/invoice-document"
+import { CollapsibleSection } from "@/components/collapsible-section"
 import { createInvoicePdf } from "@/lib/invoice-pdf"
 import { archiveInvoice, clearGoogleSession, connectGoogle, createGmailDraft, currentGoogleSession, findSentInvoice, gmailDraftUrl, invoiceMime } from "@/lib/google-invoice"
 
@@ -113,6 +114,8 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { categoryColors, priceCategories, priceList, type PriceItem } from "@/data/price-list"
+import { rankPriceItems } from "@/lib/price-usage"
+import { usePriceUsage } from "@/lib/use-price-usage"
 import {
   parseAirBankXml,
   type ParsedAirBankTransaction,
@@ -348,6 +351,8 @@ function getDraftPaymentStateText(draft: InvoiceDraft) {
 function App() {
   const [draft, setDraft] = useState<InvoiceDraft>(() => readStoredDraft())
   const [selectedCategory, setSelectedCategory] = useState("all")
+  const [priceSort, setPriceSort] = useState(() => localStorage.getItem("invoice-price-sort") === "catalog" ? "catalog" : "usage")
+  useEffect(() => { localStorage.setItem("invoice-price-sort",priceSort) }, [priceSort])
   const [search, setSearch] = useState("")
   const [qrImage, setQrImage] = useState({ value: "", url: "" })
   const [session, setSession] = useState<Session | null>(null)
@@ -395,6 +400,7 @@ function App() {
     [draft, total]
   )
   const user = session?.user ?? null
+  const { counts: priceUsage, record: recordPriceUsage } = usePriceUsage(user?.id ?? null)
   const supplierSettings = useMemo(
     () => getSupplierSettings(user?.user_metadata),
     [user?.user_metadata]
@@ -409,7 +415,7 @@ function App() {
   const filteredItems = useMemo<FilteredPriceItem[]>(() => {
     const query = search.trim().toLocaleLowerCase("cs-CZ")
 
-    return priceList
+    const matches = priceList
       .map((item, index) => ({
         index,
         item,
@@ -425,14 +431,9 @@ function App() {
 
         return categoryMatches && queryMatches
       })
-      .sort((a, b) => {
-        const selectedOrder =
-          Number(Boolean(b.selectedLine)) - Number(Boolean(a.selectedLine))
-
-        return selectedOrder || a.index - b.index
-      })
-      .map(({ item, selectedLine }) => ({ item, selectedLine }))
-  }, [draft.lines, search, selectedCategory])
+    const ordered = priceSort === "usage" ? rankPriceItems(matches, priceUsage) : matches
+    return ordered.map(({item,selectedLine}) => ({item,selectedLine}))
+  }, [draft.lines, search, selectedCategory, priceUsage, priceSort])
 
   const notify = useCallback((message: AppMessage) => {
     if (message.variant === "destructive") {
@@ -613,6 +614,7 @@ function App() {
   }
 
   function addPriceItem(item: PriceItem) {
+    recordPriceUsage(item.id)
     setDraft((current) => {
       const existingLine = findLineForPriceItem(current.lines, item)
 
@@ -1745,7 +1747,7 @@ function App() {
   if (view === "dashboard") {
     return (
       <AppShell actions={dashboardActions} userEmail={user.email}>
-        <main className="mx-auto flex max-w-[1500px] flex-col gap-4 p-4 md:gap-5 md:p-6">
+        <main className="mx-auto flex w-full min-w-0 max-w-[1500px] flex-col gap-3 p-3 sm:p-4 md:gap-5 md:p-6">
           <Button
             variant="outline"
             className="min-h-11 w-full justify-start sm:w-auto sm:self-start"
@@ -2140,7 +2142,7 @@ function App() {
               <CardHeader>
                 <CardTitle>Ceník úkonů</CardTitle>
                 <CardDescription>
-                  Položka se přidá na fakturu jedním kliknutím.
+                  Položka se přidá na fakturu jedním kliknutím. Nejpoužívanější se řadí nahoru.
                 </CardDescription>
                 <CardAction>
                   <a
@@ -2183,6 +2185,13 @@ function App() {
                       </SelectContent>
                     </Select>
                   </Field>
+                  <Field>
+                    <FieldLabel htmlFor="price-sort">Řazení ceníku</FieldLabel>
+                    <select id="price-sort" className="h-10 w-full min-w-0 rounded-md border bg-background px-2 text-sm text-foreground" value={priceSort} onChange={event=>setPriceSort(event.target.value)}>
+                      <option value="usage">Nejpoužívanější</option>
+                      <option value="catalog">Původní pořadí</option>
+                    </select>
+                  </Field>
                 </FieldGroup>
 
                 <div className="pr-1 lg:max-h-[66svh] lg:overflow-y-auto">
@@ -2197,7 +2206,7 @@ function App() {
                           <li
                             key={item.id}
                             className={cn(
-                              "grid grid-cols-[minmax(0,1fr)_auto] gap-3 rounded-xl border p-3 transition-opacity",
+                              "grid grid-cols-1 min-[400px]:grid-cols-[minmax(0,1fr)_auto] gap-2 rounded-xl border p-3 transition-opacity",
                               isSelected ? "opacity-100 ring-2 ring-white/40" : "opacity-90 hover:opacity-100"
                             )}
                             style={{
@@ -2206,7 +2215,7 @@ function App() {
                             }}
                           >
                             <div className="min-w-0">
-                              <p className="text-sm leading-snug font-semibold text-white drop-shadow-sm">
+                              <p className="break-words text-sm leading-snug font-semibold text-white drop-shadow-sm">
                                 {item.name}
                               </p>
                               <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -2222,7 +2231,7 @@ function App() {
                               </div>
                             </div>
                             {selectedLine ? (
-                              <div className="flex h-10 shrink-0 items-center gap-1 rounded-full border border-white/30 bg-black/20 p-1">
+                              <div className="flex h-auto min-h-10 w-fit max-w-full flex-wrap items-center gap-1 rounded-full border border-white/30 bg-black/20 p-1">
                                 <Button
                                   size="icon"
                                   variant="ghost"
@@ -2632,7 +2641,7 @@ function AppShell({
             ) : null}
           </div>
           {actions ? (
-            <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5 sm:gap-2">
+            <div className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1.5 sm:gap-2">
               {actions}
             </div>
           ) : null}
@@ -2731,16 +2740,10 @@ function InvoiceStatsCard({ invoices }: { invoices: InvoiceSummary[] }) {
   const stats = useMemo(() => createInvoiceStats(invoices), [invoices])
 
   return (
-    <Card className="app-panel">
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <CircleDollarSignIcon data-icon="inline-start" />
-          Přehled
-        </CardTitle>
-        <CardDescription>Rychlý stav uložených faktur.</CardDescription>
-      </CardHeader>
+    <CollapsibleSection panel storageKey="stats" title="Přehled" icon={<CircleDollarSignIcon className="size-4 shrink-0"/>}
+      summary={<Badge variant="secondary">{formatInvoiceCount(invoices.length)} celkem</Badge>} description="Rychlý stav uložených faktur.">
       <CardContent className="flex flex-col gap-3">
-        <div className="grid grid-cols-2 gap-3 xl:grid-cols-3">
+        <div className="grid min-w-0 grid-cols-1 gap-2 min-[340px]:grid-cols-2 xl:grid-cols-3">
           <StatTile
             label="Doma"
             tone="success"
@@ -2796,7 +2799,7 @@ function InvoiceStatsCard({ invoices }: { invoices: InvoiceSummary[] }) {
           </Badge>
         </div>
       </CardContent>
-    </Card>
+    </CollapsibleSection>
   )
 }
 
@@ -2821,28 +2824,8 @@ function InvoiceFollowUpCard({
   const hasOverdue = followUps.some((item) => item.urgency === "overdue")
 
   return (
-    <Card className="app-panel">
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <MessageSquareTextIcon data-icon="inline-start" />K řešení
-        </CardTitle>
-        <CardDescription>
-          Faktury po splatnosti a blížící se platby.
-        </CardDescription>
-        <CardAction>
-          <Badge
-            variant={
-              hasOverdue
-                ? "destructive"
-                : followUps.length
-                  ? "secondary"
-                  : "outline"
-            }
-          >
-            {formatInvoiceCount(followUps.length)}
-          </Badge>
-        </CardAction>
-      </CardHeader>
+    <CollapsibleSection panel storageKey="follow-up" title="K řešení" icon={<MessageSquareTextIcon className="size-4 shrink-0"/>}
+      summary={<Badge variant={hasOverdue ? "destructive" : "secondary"}>{formatInvoiceCount(followUps.length)}</Badge>} description="Faktury po splatnosti a blížící se platby.">
       <CardContent className="flex flex-col gap-3">
         {isLoading ? (
           <div className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
@@ -2853,8 +2836,16 @@ function InvoiceFollowUpCard({
             Žádná odeslaná faktura není po splatnosti ani do týdne splatná.
           </div>
         ) : (
-          <ul className="flex flex-col gap-2">
-            {followUps.map(({ daysUntilDue, invoice, urgency }) => {
+          <div className="grid min-w-0 gap-2">
+            {(["overdue", "soon"] as const).map(group => {
+              const items = followUps.filter(item => item.urgency === group)
+              if (!items.length) return null
+              return <CollapsibleSection key={group} storageKey={`follow-up-${group}`}
+                title={group === "overdue" ? "Po splatnosti" : "Blíží se splatnost"}
+                className={group === "overdue" ? "invoice-row-overdue" : "invoice-row-issued"}
+                summary={<><Badge variant="outline">{items.length}</Badge><span className="font-medium tabular-nums">{formatCurrency(items.reduce((sum,item)=>sum+Number(item.invoice.total_amount),0))}</span></>}>
+          <ul className="flex min-w-0 flex-col gap-2 p-2">
+            {items.map(({ daysUntilDue, invoice, urgency }) => {
               const contactLine = formatInvoiceContactLine(invoice)
               const mailtoHref = buildReminderMailtoHref(invoice, supplierName)
               const smsHref = buildReminderSmsHref(invoice, supplierName)
@@ -2869,7 +2860,7 @@ function InvoiceFollowUpCard({
                       "border-destructive/30 bg-destructive/5"
                   )}
                 >
-                  <div className="flex flex-col gap-3 md:grid md:grid-cols-[minmax(0,1fr)_auto] md:items-center">
+                  <div className="flex flex-col gap-3 xl:grid xl:grid-cols-[minmax(0,1fr)_minmax(0,auto)] xl:items-center">
                     <button
                       type="button"
                       className="min-w-0 text-left"
@@ -2900,17 +2891,17 @@ function InvoiceFollowUpCard({
                       <p className="mt-1 truncate text-sm font-medium">
                         {invoice.project_title || invoice.customer_name}
                       </p>
-                      <p className="mt-1 text-xs text-muted-foreground">
+                      <p className="mt-1 break-words text-xs text-muted-foreground">
                         {formatCurrency(Number(invoice.total_amount) || 0)} ·
                         splatnost {formatDate(invoice.due_date)}
                       </p>
                       {contactLine ? (
-                        <p className="mt-1 text-xs text-muted-foreground">
+                        <p className="mt-1 break-words text-xs text-muted-foreground">
                           {contactLine}
                         </p>
                       ) : null}
                     </button>
-                    <div className="flex flex-wrap gap-2 md:justify-end">
+                    <div className="flex min-w-0 flex-wrap gap-2 xl:justify-end">
                       {mailtoHref ? (
                         <Button size="sm" variant="outline" asChild>
                           <a href={mailtoHref}>
@@ -2967,9 +2958,12 @@ function InvoiceFollowUpCard({
               )
             })}
           </ul>
+              </CollapsibleSection>
+            })}
+          </div>
         )}
       </CardContent>
-    </Card>
+    </CollapsibleSection>
   )
 }
 
@@ -3073,22 +3067,8 @@ function BankTransactionsCard({
   const matchedCount = categorizedImports.filter((item) => item.invoice).length
 
   return (
-    <Card className="app-panel">
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <BanknoteIcon data-icon="inline-start" />
-          Platby z banky
-        </CardTitle>
-        <CardDescription>
-          Import XML výpisu z Air Bank a kontrola plateb podle variabilního
-          symbolu.
-        </CardDescription>
-        <CardAction>
-          <Badge variant={actionableItems.length ? "destructive" : "outline"}>
-            {actionableItems.length} čeká
-          </Badge>
-        </CardAction>
-      </CardHeader>
+    <CollapsibleSection panel storageKey="bank" title="Platby z banky" icon={<BanknoteIcon className="size-4 shrink-0"/>}
+      summary={<Badge variant={actionableItems.length ? "destructive" : "outline"}>{actionableItems.length} čeká</Badge>} description="Import XML výpisu z Air Bank a kontrola plateb podle variabilního symbolu.">
       <CardContent className="flex flex-col gap-3">
         <FieldGroup>
           <Field>
@@ -3420,7 +3400,7 @@ function BankTransactionsCard({
           </>
         )}
       </CardContent>
-    </Card>
+    </CollapsibleSection>
   )
 }
 
@@ -3477,12 +3457,12 @@ function StatTile({
   }[tone]
 
   return (
-    <div className="rounded-xl border bg-background/45 p-3 sm:p-4">
+    <div className="min-w-0 rounded-xl border bg-background/45 p-3 sm:p-4">
       <div className="flex items-center gap-2">
         <span className={cn("size-2.5 shrink-0 rounded-full sm:size-3", toneClass)} />
         <p className="text-xs font-medium text-muted-foreground sm:text-sm">{label}</p>
       </div>
-      <p className="mt-2 text-xl leading-tight font-semibold tabular-nums sm:mt-5 sm:text-2xl md:text-3xl">
+      <p className="mt-2 break-words text-lg leading-tight font-semibold tabular-nums sm:mt-4 sm:text-2xl md:text-3xl">
         {value}
       </p>
       <p className="mt-0.5 text-xs text-muted-foreground">{detail}</p>
@@ -3816,6 +3796,8 @@ export function SavedInvoicesCard({
   onTogglePaid: (id: string, isPaid: boolean) => void
 }) {
   const [search, setSearch] = useState("")
+  const [grouping, setGrouping] = useState(() => localStorage.getItem("invoice-grouping") !== "flat" ? "status" : "flat")
+  useEffect(() => { localStorage.setItem("invoice-grouping", grouping) }, [grouping])
   const sortOptions: { value: SortKey; label: string }[] = [
     {value:"issue_date",label:"Datum vystavení"}, {value:"due_date",label:"Splatnost"},
     {value:"project_title",label:"Název zakázky"}, {value:"customer_name",label:"Odběratel"},
@@ -3889,78 +3871,12 @@ export function SavedInvoicesCard({
     })
   }, [invoices, search, sortKey, sortDir, visibility, statusFilter])
 
-  return (
-    <Card className="app-panel">
-      <CardHeader>
-        <CardTitle>Uložené faktury</CardTitle>
-        <CardDescription>
-          Kliknutí otevře fakturu v editoru. Pravé tlačítko myši zobrazí
-          možnosti.
-        </CardDescription>
-        <CardAction>
-          <Badge variant="secondary">{filtered.length} / {invoices.length}</Badge>
-        </CardAction>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-3">
-        <div className="relative">
-          <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            className="pr-8 pl-8"
-            placeholder="Hledat fakturu, odběratele, stav…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-          {search ? (
-            <button
-              type="button"
-              className="absolute top-1/2 right-2.5 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-              aria-label="Vymazat hledání"
-              onClick={() => setSearch("")}
-            >
-              <XIcon className="size-4" />
-            </button>
-          ) : null}
-        </div>
-
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-          <label className="grid gap-1 text-xs text-muted-foreground">Zobrazení
-            <select className="h-9 rounded-md border bg-background px-2 text-sm text-foreground" value={visibility} onChange={e => setVisibility(e.target.value)}>
-              <option value="active">Aktivní</option><option value="all">Všechny</option><option value="hidden">Skryté / zaplacené ({hiddenCount})</option>
-            </select>
-          </label>
-          <label className="grid gap-1 text-xs text-muted-foreground">Stav
-            <select className="h-9 rounded-md border bg-background px-2 text-sm text-foreground" value={statusFilter} onChange={e => { setStatusFilter(e.target.value); if (e.target.value === "Zaplaceno" && visibility === "active") setVisibility("all") }}>
-              {["all","Koncept","Připraveno","Odesláno","Po splatnosti","Zaplaceno","Storno"].map(v => <option key={v} value={v}>{v === "all" ? "Všechny stavy" : v}</option>)}
-            </select>
-          </label>
-          <label className="grid gap-1 text-xs text-muted-foreground">Řadit podle
-            <select className="h-9 rounded-md border bg-background px-2 text-sm text-foreground" value={sortKey} onChange={e => setSortKey(e.target.value as SortKey)}>
-              {sortOptions.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-            </select>
-          </label>
-          <label className="grid gap-1 text-xs text-muted-foreground">Pořadí
-            <select className="h-9 rounded-md border bg-background px-2 text-sm text-foreground" value={sortDir} onChange={e => setSortDir(e.target.value as SortDir)}>
-              <option value="desc">Sestupně</option><option value="asc">Vzestupně</option>
-            </select>
-          </label>
-        </div>
-        {isLoading ? (
-          <div className="rounded-lg border border-dashed p-6 text-sm text-muted-foreground">
-            Načítám faktury…
-          </div>
-        ) : invoices.length === 0 ? (
-          <div className="rounded-lg border border-dashed p-6 text-sm text-muted-foreground">
-            Zatím nic uloženého. Klikni na Nová faktura a vytvoř první doklad.
-          </div>
-        ) : filtered.length === 0 ? (
-          <div className="rounded-lg border border-dashed p-6 text-sm text-muted-foreground">
-            Žádná faktura neodpovídá nastaveným filtrům.
-          </div>
-        ) : (
+  function renderInvoiceList(items: InvoiceSummary[]) {
+    return (
           <>
             {/* Mobile: card list */}
-            <ul className="flex flex-col gap-2 md:hidden">
-              {filtered.map((invoice) => {
+            <ul className="flex min-w-0 flex-col gap-2 xl:hidden">
+              {items.map((invoice) => {
                 const isPaid = invoice.status === "paid"
                 const isDraft = invoice.status === "draft"
                 const isActive = activeInvoiceId === invoice.id
@@ -3984,21 +3900,21 @@ export function SavedInvoicesCard({
                       className="w-full p-3 text-left"
                       onClick={() => onLoad(invoice.id)}
                     >
-                      <div className="flex items-start justify-between gap-2">
-                        <span className="leading-tight font-medium">
+                      <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-2 gap-y-1">
+                        <span className="min-w-0 break-all leading-tight font-medium">
                           {invoice.invoice_number}
                         </span>
-                        <span className="shrink-0 font-semibold tabular-nums">
+                        <span className="max-w-full break-words font-semibold tabular-nums">
                           {formatCurrency(Number(invoice.total_amount))}
                         </span>
                       </div>
                       {invoice.project_title ? (
-                        <p className="mt-0.5 truncate text-sm font-medium">
+                        <p className="mt-0.5 break-words text-sm font-medium">
                           {invoice.project_title}
                         </p>
                       ) : null}
                       {invoice.project_subtitle ? (
-                        <p className="mt-0 truncate text-xs text-muted-foreground">
+                        <p className="mt-0 break-words text-xs text-muted-foreground">
                           {invoice.project_subtitle}
                         </p>
                       ) : null}
@@ -4023,11 +3939,11 @@ export function SavedInvoicesCard({
                       </div>
                     </button>
                     {invoice.google_drive_file_id && <a className="block px-3 pb-2 text-xs underline" target="_blank" rel="noreferrer" href={`https://drive.google.com/open?id=${encodeURIComponent(invoice.google_drive_file_id)}`}>Otevřít PDF na Disku</a>}
-                    <div className="flex items-center gap-1 border-t px-3 py-2">
+                    <div className="flex min-w-0 flex-wrap items-center gap-1 border-t px-3 py-2">
                       <Button
                         size="sm"
                         variant="outline"
-                        className="h-9 flex-1"
+                        className="h-9 min-w-fit flex-1"
                         onClick={() => onLoad(invoice.id)}
                       >
                         <PencilIcon className="size-4" />
@@ -4038,7 +3954,7 @@ export function SavedInvoicesCard({
                         <Button
                           size="sm"
                           variant="outline"
-                          className="h-9 flex-1"
+                          className="h-9 min-w-fit flex-1"
                           onClick={() =>
                             isWaitingForSend
                               ? onMarkSent(invoice.id)
@@ -4123,8 +4039,8 @@ export function SavedInvoicesCard({
             </ul>
 
             {/* Desktop: sortable table with context menu */}
-            <div className="hidden overflow-x-auto rounded-xl border bg-background/30 md:block">
-              <Table>
+            <div className="hidden min-w-0 overflow-x-auto rounded-xl border bg-background/30 xl:block">
+              <Table className="invoice-list-table">
                 <TableHeader>
                   <TableRow className="text-muted-foreground">
                     <TableHead>
@@ -4202,7 +4118,7 @@ export function SavedInvoicesCard({
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {filtered.map((invoice) => {
+                  {items.map((invoice) => {
                     const isPaid = invoice.status === "paid"
                     const isDraft = invoice.status === "draft"
                     const isWaitingForSend = isInvoiceWaitingForSend(invoice)
@@ -4223,8 +4139,8 @@ export function SavedInvoicesCard({
                             data-active={activeInvoiceId === invoice.id}
                             onClick={() => onLoad(invoice.id)}
                           >
-                            <TableCell className="font-medium">
-                              <span className="flex items-center gap-2">
+                            <TableCell className="max-w-32 whitespace-normal break-all font-medium">
+                              <span className="flex flex-wrap items-center gap-2">
                                 {invoice.invoice_number}
                                 {activeInvoiceId === invoice.id ? (
                                   <Badge
@@ -4236,12 +4152,12 @@ export function SavedInvoicesCard({
                                 ) : null}
                               </span>
                             </TableCell>
-                            <TableCell className="max-w-52 truncate">
+                            <TableCell className="max-w-52 whitespace-normal break-words">
                               {invoice.project_title || (
                                 <span className="text-muted-foreground">—</span>
                               )}
                             </TableCell>
-                            <TableCell className="max-w-36 truncate text-muted-foreground">
+                            <TableCell className="max-w-36 whitespace-normal break-words text-muted-foreground">
                               {invoice.project_subtitle || "—"}
                             </TableCell>
                             <TableCell className="whitespace-nowrap tabular-nums">
@@ -4329,9 +4245,91 @@ export function SavedInvoicesCard({
               </Table>
             </div>
           </>
+    )
+  }
+
+  return (
+    <CollapsibleSection panel storageKey="saved-invoices" title="Uložené faktury"
+      summary={<Badge variant="secondary">{filtered.length} / {invoices.length}</Badge>}
+      description="Kliknutí otevře fakturu v editoru. Pravé tlačítko myši zobrazí možnosti.">
+      <CardContent className="flex flex-col gap-3">
+        <div className="relative">
+          <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            className="pr-8 pl-8"
+            placeholder="Hledat fakturu, odběratele, stav…"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+          {search ? (
+            <button
+              type="button"
+              className="absolute top-1/2 right-2.5 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+              aria-label="Vymazat hledání"
+              onClick={() => setSearch("")}
+            >
+              <XIcon className="size-4" />
+            </button>
+          ) : null}
+        </div>
+
+        <div className="grid min-w-0 grid-cols-1 gap-2 min-[340px]:grid-cols-2 xl:grid-cols-5">
+          <label className="grid min-w-0 gap-1 text-xs text-muted-foreground">Zobrazení
+            <select className="h-10 w-full min-w-0 rounded-md border bg-background px-2 text-sm text-foreground" value={visibility} onChange={e => setVisibility(e.target.value)}>
+              <option value="active">Aktivní</option><option value="all">Všechny</option><option value="hidden">Skryté / zaplacené ({hiddenCount})</option>
+            </select>
+          </label>
+          <label className="grid min-w-0 gap-1 text-xs text-muted-foreground">Stav
+            <select className="h-10 w-full min-w-0 rounded-md border bg-background px-2 text-sm text-foreground" value={statusFilter} onChange={e => { setStatusFilter(e.target.value); if (e.target.value === "Zaplaceno" && visibility === "active") setVisibility("all") }}>
+              {["all","Koncept","Připraveno","Odesláno","Po splatnosti","Zaplaceno","Storno"].map(v => <option key={v} value={v}>{v === "all" ? "Všechny stavy" : v}</option>)}
+            </select>
+          </label>
+          <label className="grid min-w-0 gap-1 text-xs text-muted-foreground">Řadit podle
+            <select className="h-10 w-full min-w-0 rounded-md border bg-background px-2 text-sm text-foreground" value={sortKey} onChange={e => setSortKey(e.target.value as SortKey)}>
+              {sortOptions.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+          </label>
+          <label className="grid min-w-0 gap-1 text-xs text-muted-foreground">Oddíly
+            <select className="h-10 w-full min-w-0 rounded-md border bg-background px-2 text-sm text-foreground" value={grouping} onChange={e => setGrouping(e.target.value)}>
+              <option value="status">Podle stavu</option>
+              <option value="flat">Jeden seznam</option>
+            </select>
+          </label>
+          <label className="grid min-w-0 gap-1 text-xs text-muted-foreground">Pořadí
+            <select className="h-10 w-full min-w-0 rounded-md border bg-background px-2 text-sm text-foreground" value={sortDir} onChange={e => setSortDir(e.target.value as SortDir)}>
+              <option value="desc">Sestupně</option><option value="asc">Vzestupně</option>
+            </select>
+          </label>
+        </div>
+        {isLoading ? (
+          <div className="rounded-lg border border-dashed p-6 text-sm text-muted-foreground">
+            Načítám faktury…
+          </div>
+        ) : invoices.length === 0 ? (
+          <div className="rounded-lg border border-dashed p-6 text-sm text-muted-foreground">
+            Zatím nic uloženého. Klikni na Nová faktura a vytvoř první doklad.
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="rounded-lg border border-dashed p-6 text-sm text-muted-foreground">
+            Žádná faktura neodpovídá nastaveným filtrům.
+          </div>
+        ) : (
+          grouping === "flat" ? renderInvoiceList(filtered) : (
+            <div className="grid min-w-0 gap-3">
+              {["Po splatnosti", "Připraveno", "Odesláno", "Koncept", "Zaplaceno", "Storno"].map((status) => {
+                const items = filtered.filter(inv => getInvoiceStatusLabel(inv) === status)
+                if (!items.length) return null
+                return <CollapsibleSection key={status} storageKey={`invoices-${status}`} title={status}
+                  className={getInvoiceRowBgClass(items[0])}
+                  summary={<><Badge variant="outline">{items.length}</Badge><span className="font-medium tabular-nums">{formatCurrency(items.reduce((sum,inv)=>sum+Number(inv.total_amount),0))}</span></>}>
+                  <div className="min-w-0 p-2">{renderInvoiceList(items)}</div>
+                </CollapsibleSection>
+              })}
+            </div>
+          )
         )}
       </CardContent>
-    </Card>
+    </CollapsibleSection>
   )
 }
 

@@ -167,6 +167,12 @@ export type Database = {
           },
         ]
       }
+      price_item_usage: {
+        Row: { owner_id: string; price_item_id: string; usage_count: number; updated_at: string }
+        Insert: { owner_id: string; price_item_id: string; usage_count?: number; updated_at?: string }
+        Update: { owner_id?: string; price_item_id?: string; usage_count?: number; updated_at?: string }
+        Relationships: []
+      }
       bank_transactions: {
         Row: {
           id: string
@@ -241,7 +247,7 @@ export type Database = {
       }
     }
     Views: Record<string, never>
-    Functions: Record<string, never>
+    Functions: { increment_price_item_usage: { Args: { p_item_id: string }; Returns: number } }
     Enums: Record<string, never>
     CompositeTypes: Record<string, never>
   }

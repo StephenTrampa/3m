@@ -68,3 +68,17 @@ Koncepty, i pokud prohlížeč zablokuje automatické otevření nové karty.
 Přehled faktur nabízí trvalé ruční skrytí, výchozí filtr aktivních faktur
 (nezobrazuje zaplacené), všechny stavy a řazení na mobilu i počítači. Filtry
 se pamatují v prohlížeči. Skrytí nemění stav ani částky a nezahrnuje mazání.
+
+## Sbalitelné oddíly a četnost ceníku
+
+Na přehledu lze kliknutím sbalit celý panel (Přehled, K řešení, Bankovní platby,
+Uložené faktury) i jednotlivé skupiny podle stavu. Záhlaví obsahuje počet a u skupin
+součet. Sbalení je pouze zobrazení; neoznačuje doklady jako skryté ani je nemaže.
+V režimu „Jeden seznam“ zůstává řazení globální; v oddílech se řadí uvnitř skupiny.
+
+Ceník je standardně řazen podle četnosti použití. Výchozí počty se jednorázově
+odvozují z existujících řádků faktur se shodným popisem; staré kliky nebyly
+evidovány. Každé další kliknutí na plus zvyšuje osobní čítač v databázi.
+Odebrání položky čítač nezvyšuje. Shodné čítače zachovávají původní pořadí.
+V případě výpadku připojení zůstane místní pořadí, synchronizace neúspěšného
+kliku mezi zařízeními není zaručena.

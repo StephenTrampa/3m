@@ -17,8 +17,8 @@ export function Fixture() {
     {...base,id:"4",invoice_number:"004",project_title:"Delta",exported_at:"2026-01-01T10:00:00Z",total_amount:400},
     {...base,id:"5",invoice_number:"005",project_title:"Epsilon",status:"issued",total_amount:500},
   ])
-  return <SavedInvoicesCard invoices={invoices} supplierName="Test" isLoading={false}
+  return <main className="mx-auto w-full max-w-[1500px] min-w-0 p-3 sm:p-4 md:p-6"><SavedInvoicesCard invoices={invoices} supplierName="Test" isLoading={false}
     onHide={(id,hide)=>setInvoices(items=>items.map(i=>i.id===id?{...i,hidden_at:hide?"2026-01-01T00:00:00Z":null}:i))}
-    onDelete={()=>{throw new Error("Mazání není součástí tohoto testu")}} onLoad={()=>{}} onDuplicate={()=>{}} onMarkSent={()=>{}} onTogglePaid={()=>{}} />
+    onDelete={()=>{throw new Error("Mazání není součástí tohoto testu")}} onLoad={()=>{}} onDuplicate={()=>{}} onMarkSent={()=>{}} onTogglePaid={()=>{}} /></main>
 }
 createRoot(document.getElementById("root")!).render(<Fixture/>)
