@@ -299,13 +299,13 @@ export async function markInvoiceSent(id: string) {
   return fromInvoiceRow(data as InvoiceWithLines)
 }
 
-export async function setInvoicePaid(id: string, isPaid: boolean) {
+export async function setInvoicePaid(id: string, isPaid: boolean, paymentDate: string | null) {
   const supabase = getSupabaseClient()
   const { data, error } = await supabase
     .from("invoices")
     .update({
       status: isPaid ? "paid" : "issued",
-      paid_at: isPaid ? toDateInput(new Date()) : null,
+      paid_at: isPaid ? paymentDate : null,
     })
     .eq("id", id)
     .select("*, invoice_lines(*)")
@@ -426,10 +426,3 @@ async function getNextExportCount(id: string) {
   return data.export_count + 1
 }
 
-function toDateInput(date: Date) {
-  const year = date.getFullYear()
-  const month = String(date.getMonth() + 1).padStart(2, "0")
-  const day = String(date.getDate()).padStart(2, "0")
-
-  return `${year}-${month}-${day}`
-}

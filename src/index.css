@@ -671,3 +671,18 @@
 :is(.dark) .invoice-row-cancelled {
   background-color: oklch(0.4 0.01 260 / 0.15);
 }
+
+/* Keep the action neutral and reserve green for confirmed payments. */
+.invoice-payment-action { background-color: var(--muted); color: var(--muted-foreground); border-color: var(--border); }
+.invoice-payment-action:hover { color: var(--foreground); }
+.invoice-row-paid { background-color: color-mix(in srgb, #16a34a 17%, var(--background)); border-inline-start: 4px solid #16a34a; }
+:is(.dark) .invoice-row-paid { background-color: color-mix(in srgb, #16a34a 24%, var(--background)); }
+.invoice-row-paid.invoice-paid-late { border-inline-start-color: #f59e0b; }
+.invoice-paid-badge { background-color: #15803d; color: white; border-color: #15803d; }
+.invoice-late-badge { background-color: #fef3c7; color: #92400e; border-color: #f59e0b; }
+.invoice-row-draft { background-color: color-mix(in srgb, #64748b 9%, var(--background)); }
+:is(.dark) .invoice-row-draft { background-color: color-mix(in srgb, #64748b 17%, var(--background)); }
+.invoice-row-issued { background-color: color-mix(in srgb, #2563eb 10%, var(--background)); }
+:is(.dark) .invoice-row-issued { background-color: color-mix(in srgb, #2563eb 18%, var(--background)); }
+
+.invoice-row-ready { background-color: color-mix(in srgb, #64748b 15%, var(--background)); border-inline-start: 4px solid #64748b; }

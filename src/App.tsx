@@ -16,6 +16,7 @@ import {
   ArrowUpDownIcon,
   BanknoteIcon,
   CheckCircle2Icon,
+  CircleIcon,
   CircleDollarSignIcon,
   ClipboardCopyIcon,
   Clock3Icon,
@@ -182,7 +183,7 @@ const STORAGE_KEY = "faktury-pro-stepu:draft:v2"
 const FOLLOW_UP_SOON_DAYS = 7
 
 const statusLabels: Record<InvoiceStatus, string> = {
-  draft: "Rozpracováno",
+  draft: "Koncept",
   issued: "Odesláno",
   paid: "Zaplaceno",
   overdue: "Po splatnosti",
@@ -326,11 +327,11 @@ function getInvoiceValidationIssues(
 
 function getDraftPaymentStateText(draft: InvoiceDraft) {
   if (draft.status === "paid") {
-    return `Zaplaceno${draft.paidAt ? ` ${formatDate(draft.paidAt)}` : ""}`
+    return `Zaplaceno${draft.paidAt ? ` ${formatDate(draft.paidAt)}` : " (datum neznámé)"}${draft.paidAt && draft.paidAt > draft.dueDate ? " · po splatnosti" : ""}`
   }
 
   if (draft.status === "issued") {
-    return "Odesláno, čeká na platbu"
+    return draft.dueDate && draft.dueDate < todayInput() ? "Nezaplaceno · po splatnosti" : "Odesláno · nezaplaceno"
   }
 
   if (draft.status === "overdue") {
@@ -579,7 +580,7 @@ function App() {
   function updateInvoiceStatus(status: InvoiceStatus) {
     const nextPaidAt =
       status === "paid"
-        ? draft.paidAt || new Date().toISOString().slice(0, 10)
+        ? draft.paidAt || todayInput()
         : null
 
     setDraft((current) => ({
@@ -851,9 +852,21 @@ function App() {
   }
 
   async function handleTogglePaid(id: string, isPaid: boolean) {
+    const invoice = savedInvoices.find((item) => item.id === id)
+    let paymentDate: string | null = null
+    if (isPaid) {
+      const answer = window.prompt(`Potvrď skutečné datum přijaté platby faktury ${invoice?.invoice_number ?? ""} (${invoice ? formatCurrency(Number(invoice.total_amount)) : ""}) ve formátu RRRR-MM-DD.`, todayInput())
+      if (answer === null) return
+      const parsed = new Date(`${answer}T00:00:00Z`)
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(answer) || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== answer || answer > todayInput()) {
+        notify({title: "Neplatné datum úhrady", description: "Zadej skutečné datum přijetí platby, nejpozději dnešní.", variant: "destructive"})
+        return
+      }
+      paymentDate = answer
+    } else if (!window.confirm(`Označit fakturu ${invoice?.invoice_number ?? ""} jako nezaplacenou?`)) return
     try {
       setSyncing(true)
-      const updatedDraft = await setInvoicePaid(id, isPaid)
+      const updatedDraft = await setInvoicePaid(id, isPaid, paymentDate)
 
       if (draft.id === id) {
         applySyncedDraft(updatedDraft)
@@ -1829,6 +1842,7 @@ function App() {
                     </SelectContent>
                   </Select>
                 </Field>
+                {draft.status === "paid" && <Field><FieldLabel htmlFor="paid-at">Datum úhrady</FieldLabel><Input id="paid-at" type="date" max={todayInput()} value={draft.paidAt ?? ""} onChange={(event) => updateDraftField("paidAt", event.target.value || null)} /></Field>}
               </FieldGroup>
               <FieldGroup className="grid gap-4 md:grid-cols-2">
                 <Field>
@@ -2834,15 +2848,17 @@ function InvoiceFollowUpCard({
                         onClick={() => onLoad(invoice.id)}
                       >
                         <PencilIcon data-icon="inline-start" />
-                        Otevřít
+                        Upravit
                       </Button>
                       <Button
                         size="sm"
+                        variant="outline"
+                        className="invoice-payment-action"
                         disabled={isSyncing}
                         onClick={() => onTogglePaid(invoice.id, true)}
                       >
-                        <CheckCircle2Icon data-icon="inline-start" />
-                        Zaplaceno
+                        <CircleIcon data-icon="inline-start" />
+                        Označit úhradu
                       </Button>
                     </div>
                   </div>
@@ -3262,10 +3278,12 @@ function BankTransactionsCard({
                         {canMarkPaid ? (
                           <Button
                             size="sm"
+                            variant="outline"
+                            className="invoice-payment-action"
                             disabled={isSyncing}
                             onClick={() => onMarkPaid(invoice!.id)}
                           >
-                            <CheckCircle2Icon data-icon="inline-start" />
+                            <CircleIcon data-icon="inline-start" />
                             Označit zaplaceno
                           </Button>
                         ) : null}
@@ -3276,7 +3294,7 @@ function BankTransactionsCard({
                             disabled={isSyncing}
                             onClick={() => onMarkPaid(invoice.id)}
                           >
-                            <CheckCircle2Icon data-icon="inline-start" />
+                            <CircleIcon data-icon="inline-start" />
                             Označit zaplaceno přesto
                           </Button>
                         ) : null}
@@ -3396,10 +3414,16 @@ const statusVariant: Record<
   cancelled: "outline",
 }
 
+function isInvoicePaidLate(invoice: InvoiceSummary) {
+  return invoice.status === "paid" && Boolean(invoice.paid_at && invoice.due_date && invoice.paid_at > invoice.due_date)
+}
+
 function getInvoiceStatusLabel(invoice: InvoiceSummary) {
   if (isInvoiceOverdue(invoice)) {
     return "Po splatnosti"
   }
+  if (isInvoiceWaitingForSend(invoice)) return "Připraveno"
+  if (invoice.status === "overdue") return "Odesláno"
 
   return (
     statusLabels[invoice.status as InvoiceStatus] ??
@@ -3419,9 +3443,12 @@ function getInvoiceStatusVariant(
 
 /** Jemné pozadí řádku podle stavu faktury */
 function getInvoiceRowBgClass(invoice: InvoiceSummary): string {
+  if (invoice.status === "paid") return `invoice-row-paid${isInvoicePaidLate(invoice) ? " invoice-paid-late" : ""}`
   if (isInvoiceOverdue(invoice)) {
     return "invoice-row-overdue"
   }
+  if (isInvoiceWaitingForSend(invoice)) return "invoice-row-ready"
+  if (invoice.status === "overdue") return "invoice-row-issued"
   const cls: Record<InvoiceStatus, string> = {
     draft: "invoice-row-draft",
     issued: "invoice-row-issued",
@@ -3437,7 +3464,7 @@ function isInvoiceOpenForPayment(invoice: InvoiceSummary) {
 }
 
 function isInvoiceOverdue(invoice: InvoiceSummary) {
-  return isInvoiceOpenForPayment(invoice) && invoice.due_date < todayInput()
+  return isInvoiceOpenForPayment(invoice) && Boolean(invoice.due_date && invoice.due_date < todayInput())
 }
 
 function isInvoiceWaitingForSend(invoice: InvoiceSummary) {
@@ -3798,7 +3825,7 @@ function SavedInvoicesCard({
                 const isDraft = invoice.status === "draft"
                 const isActive = activeInvoiceId === invoice.id
                 const isWaitingForSend = isInvoiceWaitingForSend(invoice)
-                const canTogglePaid = !isDraft && !isWaitingForSend
+                const canTogglePaid = !isDraft && !isWaitingForSend && invoice.status !== "cancelled"
                 const hasWorkflowAction = isWaitingForSend || canTogglePaid
                 const statusLabel = getInvoiceStatusLabel(invoice)
                 const statusBadgeVariant = getInvoiceStatusVariant(invoice)
@@ -3809,7 +3836,7 @@ function SavedInvoicesCard({
                     className={cn(
                       "rounded-xl border shadow-sm",
                       rowBgClass,
-                      isActive && "border-primary/45 !bg-primary/10"
+                      isActive && "ring-1 ring-primary/40"
                     )}
                   >
                     <button
@@ -3836,9 +3863,12 @@ function SavedInvoicesCard({
                         </p>
                       ) : null}
                       <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                        <Badge variant={statusBadgeVariant}>
+                        <Badge variant={statusBadgeVariant} className={cn("invoice-state-badge", isPaid && "invoice-paid-badge")}>
+                          {isPaid && <CheckCircle2Icon />}
                           {statusLabel}
                         </Badge>
+                        {isInvoicePaidLate(invoice) && <Badge variant="outline" className="invoice-late-badge">Pozdní úhrada</Badge>}
+                        {isPaid && <span className="text-xs text-muted-foreground">{invoice.paid_at ? formatDate(invoice.paid_at) : "Datum úhrady neznámé"}</span>}
                         {invoice.exported_at ? (
                           <Badge variant="secondary">exportováno</Badge>
                         ) : null}
@@ -3852,7 +3882,7 @@ function SavedInvoicesCard({
                         </span>
                       </div>
                     </button>
-                    <div className="flex items-center gap-1 border-t px-3 py-2">
+                    <div className="flex flex-wrap items-center gap-1 border-t px-3 py-2">
                       <Button
                         size="sm"
                         variant="outline"
@@ -3863,20 +3893,20 @@ function SavedInvoicesCard({
                         Upravit
                       </Button>
                       {/* U zaplacené faktury žádná rychlá akce — od-zaplacení je schované v „…“ menu */}
-                      {isPaid ? null : (
+                      {isPaid || invoice.status === "cancelled" ? null : (
                         <Button
                           size="sm"
                           variant="outline"
-                          className="h-9 flex-1"
+                          className={cn("h-9 min-w-0 flex-1", !isDraft && !isWaitingForSend && "invoice-payment-action")}
                           onClick={() =>
-                            isDraft
-                              ? onLoad(invoice.id)
-                              : isWaitingForSend
-                                ? onMarkSent(invoice.id)
+                            isWaitingForSend
+                              ? onMarkSent(invoice.id)
+                              : isDraft
+                                ? onLoad(invoice.id)
                                 : onTogglePaid(invoice.id, true)
                           }
                         >
-                          {isDraft ? (
+                          {isDraft && !isWaitingForSend ? (
                             <>
                               <PencilIcon className="size-4" />
                               Dokončit
@@ -3888,8 +3918,8 @@ function SavedInvoicesCard({
                             </>
                           ) : (
                             <>
-                              <CheckCircle2Icon className="size-4" />
-                              Zaplaceno
+                              <CircleIcon className="size-4" />
+                              Označit úhradu
                             </>
                           )}
                         </Button>
@@ -4028,6 +4058,7 @@ function SavedInvoicesCard({
                         onSort={handleSort}
                       />
                     </TableHead>
+                    <TableHead>Akce</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -4035,7 +4066,7 @@ function SavedInvoicesCard({
                     const isPaid = invoice.status === "paid"
                     const isDraft = invoice.status === "draft"
                     const isWaitingForSend = isInvoiceWaitingForSend(invoice)
-                    const canTogglePaid = !isDraft && !isWaitingForSend
+                    const canTogglePaid = !isDraft && !isWaitingForSend && invoice.status !== "cancelled"
                     const hasWorkflowAction = isWaitingForSend || canTogglePaid
                     const statusLabel = getInvoiceStatusLabel(invoice)
                     const statusBadgeVariant = getInvoiceStatusVariant(invoice)
@@ -4047,7 +4078,7 @@ function SavedInvoicesCard({
                             className={cn(
                               "cursor-pointer hover:brightness-95 dark:hover:brightness-110",
                               rowBgClass,
-                              activeInvoiceId === invoice.id && "!bg-primary/10"
+                              activeInvoiceId === invoice.id && "ring-1 ring-primary/40"
                             )}
                             data-active={activeInvoiceId === invoice.id}
                             onClick={() => onLoad(invoice.id)}
@@ -4087,9 +4118,12 @@ function SavedInvoicesCard({
                               {formatCurrency(Number(invoice.total_amount))}
                             </TableCell>
                             <TableCell>
-                              <Badge variant={statusBadgeVariant}>
+                              <Badge variant={statusBadgeVariant} className={cn("invoice-state-badge", isPaid && "invoice-paid-badge")}>
+                                {isPaid && <CheckCircle2Icon />}
                                 {statusLabel}
                               </Badge>
+                              {isInvoicePaidLate(invoice) && <Badge variant="outline" className="invoice-late-badge">Pozdní úhrada</Badge>}
+                              {isPaid && <span className="block text-xs text-muted-foreground">{invoice.paid_at ? formatDate(invoice.paid_at) : "Datum úhrady neznámé"}</span>}
                             </TableCell>
                             <TableCell>
                               {invoice.exported_at ? (
@@ -4101,6 +4135,12 @@ function SavedInvoicesCard({
                                   —
                                 </span>
                               )}
+                            </TableCell>
+                            <TableCell onClick={(event) => event.stopPropagation()}>
+                              <div className="flex flex-wrap gap-1">
+                                <Button size="sm" variant="outline" onClick={() => onLoad(invoice.id)}><PencilIcon /> Upravit</Button>
+                                {canTogglePaid && !isPaid && invoice.status !== "cancelled" && <Button size="sm" variant="outline" className="invoice-payment-action" onClick={() => onTogglePaid(invoice.id, true)}><CircleIcon /> Označit úhradu</Button>}
+                              </div>
                             </TableCell>
                           </TableRow>
                         </ContextMenuTrigger>
