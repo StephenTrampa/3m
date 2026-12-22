@@ -9,7 +9,7 @@ const base: InvoiceSummary = {
   status:"draft",paid_at:null,total_amount:100,exported_at:null,export_count:0,last_reminded_at:null,updated_at:"",
   hidden_at:null,sent_at:null,google_drive_file_id:null,gmail_draft_id:null,gmail_message_key:null,google_account:null
 }
-function Fixture() {
+export function Fixture() {
   const [invoices,setInvoices]=useState<InvoiceSummary[]>([
     {...base,id:"1",invoice_number:"001",project_title:"Alfa",customer_name:"Zákazník Alfa"},
     {...base,id:"2",invoice_number:"002",project_title:"Beta",status:"paid",total_amount:300},
