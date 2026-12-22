@@ -32,6 +32,17 @@ export type Database = {
           exported_at: string | null
           export_count: number
           last_reminded_at: string | null
+          hidden_at: string | null
+          sent_at: string | null
+          google_drive_file_id: string | null
+          gmail_draft_id: string | null
+          gmail_message_key: string | null
+          google_account: string | null
+          crm_job_id: string | null
+          crm_start_date: string | null
+          crm_planned_work: string | null
+          crm_import_source: "calendar" | "email" | null
+          crm_evidence_ref: string | null
           created_at: string
           updated_at: string
         }
@@ -57,6 +68,17 @@ export type Database = {
           exported_at?: string | null
           export_count?: number
           last_reminded_at?: string | null
+          hidden_at?: string | null
+          sent_at?: string | null
+          google_drive_file_id?: string | null
+          gmail_draft_id?: string | null
+          gmail_message_key?: string | null
+          google_account?: string | null
+          crm_job_id?: string | null
+          crm_start_date?: string | null
+          crm_planned_work?: string | null
+          crm_import_source?: "calendar" | "email" | null
+          crm_evidence_ref?: string | null
           created_at?: string
           updated_at?: string
         }
@@ -82,6 +104,17 @@ export type Database = {
           exported_at?: string | null
           export_count?: number
           last_reminded_at?: string | null
+          hidden_at?: string | null
+          sent_at?: string | null
+          google_drive_file_id?: string | null
+          gmail_draft_id?: string | null
+          gmail_message_key?: string | null
+          google_account?: string | null
+          crm_job_id?: string | null
+          crm_start_date?: string | null
+          crm_planned_work?: string | null
+          crm_import_source?: "calendar" | "email" | null
+          crm_evidence_ref?: string | null
           created_at?: string
           updated_at?: string
         }
@@ -148,6 +181,12 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      price_item_usage: {
+        Row: { owner_id: string; price_item_id: string; usage_count: number; updated_at: string }
+        Insert: { owner_id: string; price_item_id: string; usage_count?: number; updated_at?: string }
+        Update: { owner_id?: string; price_item_id?: string; usage_count?: number; updated_at?: string }
+        Relationships: []
       }
       bank_transactions: {
         Row: {
@@ -223,7 +262,13 @@ export type Database = {
       }
     }
     Views: Record<string, never>
-    Functions: Record<string, never>
+    Functions: {
+      increment_price_item_usage: { Args: { p_item_id: string }; Returns: number }
+      create_crm_invoice_draft: {
+        Args: { p_job_id: string; p_start_date: string; p_title: string; p_location: string; p_planned_work: string }
+        Returns: string | null
+      }
+    }
     Enums: Record<string, never>
     CompositeTypes: Record<string, never>
   }

@@ -25,6 +25,7 @@ const invoiceStatuses = [
 
 export type InvoiceDraft = {
   id?: string
+  crm?: { jobId: string; startDate: string | null; plannedWork: string | null; source?: "calendar" | "email" | null }
   invoiceNumber: string
   issueDate: string
   dueDate: string

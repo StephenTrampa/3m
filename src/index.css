@@ -672,6 +672,114 @@
   background-color: oklch(0.4 0.01 260 / 0.15);
 }
 
+/* Explicit state accents remain visible on both desktop rows and mobile cards. */
+.invoice-row-draft { --invoice-state: #64748b; background-color: color-mix(in srgb, #64748b 9%, transparent); }
+.invoice-row-ready { --invoice-state: #2563eb; background-color: color-mix(in srgb, #2563eb 10%, transparent); }
+.invoice-row-issued { --invoice-state: #c58a09; background-color: color-mix(in srgb, #eab308 12%, transparent); }
+.invoice-row-paid { --invoice-state: #16a34a; background-color: color-mix(in srgb, #16a34a 12%, transparent); }
+.invoice-row-overdue { --invoice-state: #dc2626; background-color: color-mix(in srgb, #dc2626 12%, transparent); }
+.invoice-row-cancelled { --invoice-state: #78716c; background-color: color-mix(in srgb, #78716c 8%, transparent); }
+:is(.dark) .invoice-row-draft { background-color: #64748b26; }
+:is(.dark) .invoice-row-issued { background-color: #eab30820; }
+[class*="invoice-row-"] { border-inline-start: 4px solid var(--invoice-state); }
+.invoice-state-badge { border: 1px solid var(--invoice-state); background: color-mix(in srgb, var(--invoice-state) 20%, var(--background)); color: var(--foreground); }
+
+/* Foldable sections: a compact header stays in flow at all times. */
+.invoice-fold-heading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.75rem;
+  width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  padding: 0.75rem 1rem;
+  text-align: left;
+  cursor: pointer;
+}
+.invoice-fold-heading:hover { background: color-mix(in srgb, var(--foreground) 5%, transparent); }
+.invoice-fold-heading:focus-visible { outline: 2px solid var(--ring); outline-offset: -3px; border-radius: 0.6rem; }
+.invoice-fold-main, .invoice-fold-summary, .invoice-fold-title {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.65rem;
+}
+.invoice-fold-main { justify-content: space-between; }
+.invoice-fold-title { font-size: 0.95rem; font-weight: 650; overflow-wrap: anywhere; }
+.invoice-fold-summary { font-size: 0.8rem; overflow-wrap: anywhere; }
+.invoice-fold-body { min-width: 0; }
+.invoice-fold-body[hidden] { display: none !important; }
+.invoice-fold-panel > .invoice-fold-body { padding-bottom: 1rem; }
+.invoice-fold-description { padding: 0 1rem 0.75rem; font-size: 0.83rem; color: var(--muted-foreground); overflow-wrap: anywhere; }
+.invoice-fold-section > header, .invoice-fold-section > h3 { border-radius: 0.65rem; }
+.invoice-fold-section > .invoice-fold-body { background: var(--card); border-radius: 0 0 0.65rem 0.65rem; }
+.invoice-list-table { min-width: 890px; table-layout: auto; }
+@media (max-width: 360px) {
+  .invoice-fold-heading { padding: 0.65rem 0.75rem; gap: 0.5rem; }
+  .invoice-fold-summary { gap: 0.25rem 0.4rem; }
+  .invoice-fold-title { font-size: 0.88rem; }
+}
+
+/* Separate grip and fold button: dragging never toggles expanded state. */
+.invoice-fold-header {
+  display: flex;
+  align-items: flex-start;
+  min-width: 0;
+}
+.invoice-drag-handle {
+  display: grid;
+  place-items: center;
+  flex: 0 0 44px;
+  min-height: 48px;
+  color: var(--muted-foreground);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  border-radius: 0.6rem;
+}
+.invoice-drag-handle:hover, .invoice-drag-handle:focus-visible {
+  color: var(--foreground);
+  background: color-mix(in srgb, var(--foreground) 7%, transparent);
+}
+.invoice-drag-handle:focus-visible { outline: 2px solid var(--ring); outline-offset: -3px; }
+.invoice-drag-handle[data-dragging="true"] { cursor: grabbing; color: var(--primary); }
+.invoice-fold-header:has(> .invoice-drag-handle) .invoice-fold-heading { padding-inline-start: 0.125rem; }
+.invoice-reorder-item[data-dragging="true"] { opacity: 0.65; }
+.invoice-reorder-item[data-drop]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 3px;
+  border-radius: 4px;
+  background: var(--primary);
+  pointer-events: none;
+  z-index: 20;
+}
+.invoice-reorder-item[data-drop="before"]::after { top: -7px; }
+.invoice-reorder-item[data-drop="after"]::after { bottom: -7px; }
+@media (max-width: 360px) {
+  .invoice-drag-handle { flex-basis: 40px; }
+}
+
+.invoice-crm-badge {
+  color: #075985;
+  background: #e0f2fe;
+  border-color: #7dd3fc;
+  white-space: normal;
+  max-width: 100%;
+}
+.dark .invoice-crm-badge {
+  color: #bae6fd;
+  background: #0c4a6e;
+  border-color: #0369a1;
+}
+.invoice-crm-details { border-color: #7dd3fc; background: color-mix(in srgb, #0284c7 7%, transparent); }
+
 /* Keep the action neutral and reserve green for confirmed payments. */
 .invoice-payment-action { background-color: var(--muted); color: var(--muted-foreground); border-color: var(--border); }
 .invoice-payment-action:hover { color: var(--foreground); }

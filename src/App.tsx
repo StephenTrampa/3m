@@ -49,6 +49,10 @@ import {
 } from "lucide-react"
 
 import { InvoiceDocument } from "@/components/invoice-document"
+import { CollapsibleSection } from "@/components/collapsible-section"
+import { ReorderableSections } from "@/components/reorderable-sections"
+import { createInvoicePdf } from "@/lib/invoice-pdf"
+import { archiveInvoice, clearGoogleSession, connectGoogle, createGmailDraft, currentGoogleSession, findSentInvoice, gmailDraftUrl, invoiceMime } from "@/lib/google-invoice"
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -112,6 +116,8 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { categoryColors, priceCategories, priceList, type PriceItem } from "@/data/price-list"
+import { rankPriceItems } from "@/lib/price-usage"
+import { usePriceUsage } from "@/lib/use-price-usage"
 import {
   parseAirBankXml,
   type ParsedAirBankTransaction,
@@ -140,6 +146,9 @@ import {
   type BankTransactionImport,
   type BankTransactionSummary,
   deleteInvoice,
+  setInvoiceHidden,
+  saveInvoiceGoogleDelivery,
+  confirmGoogleSent,
   getNextInvoiceNumber,
   importBankTransactions,
   linkBankTransactionToInvoice,
@@ -306,12 +315,8 @@ function getInvoiceValidationIssues(
         detail: "Množství musí být větší než nula.",
       })
     }
-
     if (line.unitPrice < 0) {
-      issues.push({
-        label: rowLabel,
-        detail: "Cena nesmí být záporná.",
-      })
+      issues.push({ label: rowLabel, detail: "Cena nesmí být záporná." })
     }
   })
 
@@ -348,6 +353,8 @@ function getDraftPaymentStateText(draft: InvoiceDraft) {
 function App() {
   const [draft, setDraft] = useState<InvoiceDraft>(() => readStoredDraft())
   const [selectedCategory, setSelectedCategory] = useState("all")
+  const [priceSort, setPriceSort] = useState(() => localStorage.getItem("invoice-price-sort") === "catalog" ? "catalog" : "usage")
+  useEffect(() => { localStorage.setItem("invoice-price-sort",priceSort) }, [priceSort])
   const [search, setSearch] = useState("")
   const [qrImage, setQrImage] = useState({ value: "", url: "" })
   const [session, setSession] = useState<Session | null>(null)
@@ -371,6 +378,19 @@ function App() {
   )
   const [view, setView] = useState<AppView>("dashboard")
   const [previewVisible, setPreviewVisible] = useState(false)
+  const [gmailLink, setGmailLink] = useState<string | null>(null)
+  const checkingMail = useRef(false)
+  const [pdfDownload, setPdfDownload] = useState<{ url: string; name: string } | null>(null)
+  useEffect(() => {
+    return () => {
+      if (pdfDownload) URL.revokeObjectURL(pdfDownload.url)
+    }
+  }, [pdfDownload])
+  function changePreviewVisible(next: boolean) {
+    setPdfDownload(null)
+    setGmailLink(null)
+    setPreviewVisible(next)
+  }
   const [showExportIssues, setShowExportIssues] = useState(false)
   const [mobileBasicsOpen, setMobileBasicsOpen] = useState(false)
   const [customerDetailsOpen, setCustomerDetailsOpen] = useState(false)
@@ -382,6 +402,7 @@ function App() {
     [draft, total]
   )
   const user = session?.user ?? null
+  const { counts: priceUsage, record: recordPriceUsage } = usePriceUsage(user?.id ?? null)
   const supplierSettings = useMemo(
     () => getSupplierSettings(user?.user_metadata),
     [user?.user_metadata]
@@ -396,7 +417,7 @@ function App() {
   const filteredItems = useMemo<FilteredPriceItem[]>(() => {
     const query = search.trim().toLocaleLowerCase("cs-CZ")
 
-    return priceList
+    const matches = priceList
       .map((item, index) => ({
         index,
         item,
@@ -412,14 +433,9 @@ function App() {
 
         return categoryMatches && queryMatches
       })
-      .sort((a, b) => {
-        const selectedOrder =
-          Number(Boolean(b.selectedLine)) - Number(Boolean(a.selectedLine))
-
-        return selectedOrder || a.index - b.index
-      })
-      .map(({ item, selectedLine }) => ({ item, selectedLine }))
-  }, [draft.lines, search, selectedCategory])
+    const ordered = priceSort === "usage" ? rankPriceItems(matches, priceUsage) : matches
+    return ordered.map(({item,selectedLine}) => ({item,selectedLine}))
+  }, [draft.lines, search, selectedCategory, priceUsage, priceSort])
 
   const notify = useCallback((message: AppMessage) => {
     if (message.variant === "destructive") {
@@ -520,6 +536,8 @@ function App() {
       setSession(nextSession)
       setAuthReady(true)
       if (!nextSession) {
+        clearGoogleSession()
+        setGmailLink(null)
         setSavedInvoices([])
         setBankTransactions([])
         setBankImportPreview(null)
@@ -598,6 +616,7 @@ function App() {
   }
 
   function addPriceItem(item: PriceItem) {
+    recordPriceUsage(item.id)
     setDraft((current) => {
       const existingLine = findLineForPriceItem(current.lines, item)
 
@@ -811,7 +830,7 @@ function App() {
       setSyncing(true)
       applySyncedDraft(await loadInvoice(id))
       setView("editor")
-      setPreviewVisible(false)
+      changePreviewVisible(false)
       setShowExportIssues(false)
       notify({
         title: "Faktura načtena",
@@ -848,6 +867,15 @@ function App() {
       showError("Mazání faktury selhalo", error)
     } finally {
       setSyncing(false)
+    }
+  }
+
+  async function handleHideInvoice(id: string, hidden: boolean) {
+    try {
+      await setInvoiceHidden(id, hidden)
+      await refreshSavedInvoices()
+    } catch (error) {
+      showError("Změna viditelnosti selhala", error)
     }
   }
 
@@ -1015,7 +1043,7 @@ function App() {
 
   async function handleMarkCurrentSent() {
     if (invoiceValidationIssues.length > 0) {
-      setPreviewVisible(false)
+      changePreviewVisible(false)
       setShowExportIssues(true)
       notify({
         title: "Fakturu zatím nejde označit jako odeslanou",
@@ -1065,10 +1093,116 @@ function App() {
     }
   }
 
+  const checkGoogleSent = useCallback(async (interactive = false) => {
+    if (checkingMail.current || !user) return
+    const pending = savedInvoices.filter(inv => inv.gmail_message_key && !inv.sent_at && !["paid","cancelled"].includes(inv.status))
+    if (!pending.length) return
+    checkingMail.current = true
+    try {
+      const account = interactive ? await connectGoogle() : currentGoogleSession()
+      if (!account) return
+      const confirmed = new Set<string>()
+      for (const invoice of pending) {
+        if (invoice.google_account !== account.email) continue
+        const saved = await loadInvoice(invoice.id)
+        const name = buildInvoicePdfFileName(saved)
+        const sent = await findSentInvoice(account.token, invoice.gmail_message_key!, name)
+        if (sent) {
+          const file = await archiveInvoice(account.token, invoice.id, invoice.issue_date, name, sent.pdf, invoice.google_drive_file_id)
+          await saveInvoiceGoogleDelivery(invoice.id, {google_drive_file_id:file.id})
+          await confirmGoogleSent(invoice.id, sent.sentAt)
+          confirmed.add(invoice.id)
+        }
+      }
+      if (confirmed.size) {
+        // Do not overwrite any unsaved edits in the editor.
+        setDraft(current => current.id && confirmed.has(current.id) && current.status === "draft"
+          ? {...current, status: "issued"} : current)
+        await refreshSavedInvoices()
+        notify({ title: "Odeslání ověřeno v Gmailu", description: `${confirmed.size} faktur bylo potvrzeno.` })
+      } else if (interactive) notify({title:"Zatím bez potvrzeného odeslání",description:"Zkontroluj odeslanou poštu v připojeném účtu."})
+    } catch (error) {
+      if (interactive) showError("Kontrola Gmailu selhala", error)
+    } finally { checkingMail.current = false }
+  }, [user, savedInvoices, refreshSavedInvoices, notify, showError])
+  useEffect(() => {
+    const check = () => { void checkGoogleSent() }
+    window.addEventListener("focus", check)
+    const timer = window.setInterval(check, 30000)
+    return () => { window.removeEventListener("focus", check); window.clearInterval(timer) }
+  }, [checkGoogleSent])
+
+  async function handleGmailInvoice() {
+    if (syncing || !user) return
+    const supplierIssues = getSupplierValidationIssues(supplierSettings)
+    if (supplierIssues.length) { handleOpenSettings(); showError("Doplň údaje dodavatele", new Error(supplierIssues.join(" "))); return }
+    if (invoiceValidationIssues.length || qrImage.value !== paymentQrString || !qrImage.url) {
+      setShowExportIssues(true)
+      notify({title:"Faktura není připravená",description:"Zkontroluj údaje a počkej na QR platbu.",variant:"destructive"})
+      return
+    }
+    const original = savedInvoices.find(inv => inv.id === draft.id)
+    if (original?.gmail_draft_id && !original.sent_at) {
+      const retry = window.confirm("Faktura už má koncept v Gmailu. Chceš ho aktualizovat na aktuální PDF? Zrušit = ponechat původní koncept.")
+      if (!retry) {
+        const url = gmailDraftUrl(original.google_account || "")
+        changePreviewVisible(true); setGmailLink(url); window.open(url,"_blank","noopener,noreferrer"); return
+      }
+    }
+    try {
+      setSyncing(true)
+      const google = await connectGoogle()
+      if (original?.google_account && original.google_account !== google.email) throw new Error("Připoj stejný Google účet, ve kterém byla faktura archivována.")
+      if (original?.gmail_message_key && !original.sent_at) {
+        const previous = await loadInvoice(original.id)
+        const sent = await findSentInvoice(google.token, original.gmail_message_key, buildInvoicePdfFileName(previous))
+        if (sent) {
+          const file = await archiveInvoice(google.token, original.id, original.issue_date, buildInvoicePdfFileName(previous), sent.pdf, original.google_drive_file_id)
+          await saveInvoiceGoogleDelivery(original.id, {google_drive_file_id:file.id})
+          await confirmGoogleSent(original.id,sent.sentAt)
+          await refreshSavedInvoices()
+          notify({title:"Faktura už byla odeslána",description:"Odeslání je potvrzené a PDF uložené na Disku."})
+          return
+        }
+      }
+      changePreviewVisible(true)
+      // Wait until the actual paginated invoice is rendered (not a screenshot of the editor).
+      let container: HTMLElement | null = null
+      for (let i=0; i<100; i++) {
+        await new Promise(resolve => setTimeout(resolve,100))
+        container = document.getElementById("invoice-print")
+        if (container?.dataset.pagination === "ready") break
+      }
+      if (!container || container.dataset.pagination !== "ready") throw new Error("Náhled PDF není připravený.")
+      const pdf = await createInvoicePdf(container)
+      if (pdf.size > 20 * 1024 * 1024) throw new Error("PDF je příliš velké pro bezpečné vložení do Gmailu.")
+      const saved = await saveInvoice(draft,user)
+      applySyncedDraft(saved)
+      const fileName = buildInvoicePdfFileName(saved)
+      const file = await archiveInvoice(google.token,saved.id!,saved.issueDate,fileName,pdf,original?.google_drive_file_id)
+      await saveInvoiceGoogleDelivery(saved.id!, { google_drive_file_id:file.id, google_account:google.email })
+      const key = original?.gmail_message_key && !original.sent_at ? original.gmail_message_key : `${crypto.randomUUID()}@3m-blond.vercel.app`
+      const subject = [`Faktura ${saved.invoiceNumber}`,saved.projectTitle,saved.projectSubtitle].filter(Boolean).join(" – ")
+      const raw = await invoiceMime(pdf,fileName,subject,key)
+      const gmail = await createGmailDraft(google.token,raw,original?.sent_at ? null : original?.gmail_draft_id)
+      await saveInvoiceGoogleDelivery(saved.id!, {gmail_draft_id:gmail.id,gmail_message_key:key,google_account:google.email})
+      const exported = await markInvoiceExported(saved.id!)
+      applySyncedDraft(exported)
+      const url = gmailDraftUrl(google.email,gmail.message.id)
+      setGmailLink(url)
+      window.open(url,"_blank","noopener,noreferrer")
+      await refreshSavedInvoices()
+      notify({title:"Koncept v Gmailu a PDF na Disku připraveny",description:"Otevři Gmail a zprávu zkontroluj. Odeslání potvrdí až Gmail; v aplikaci nic automaticky neodesílám."})
+    } catch(error) {
+      showError("Příprava e-mailu se nezdařila",error)
+      await refreshSavedInvoices()
+    } finally { setSyncing(false) }
+  }
+
   async function handleExportInvoice() {
     const supplierIssues = getSupplierValidationIssues(supplierSettings)
     if (supplierIssues.length > 0) {
-      setPreviewVisible(false)
+      changePreviewVisible(false)
       handleOpenSettings()
       notify({
         title: "Doplň údaje dodavatele",
@@ -1079,7 +1213,7 @@ function App() {
     }
 
     if (invoiceValidationIssues.length > 0) {
-      setPreviewVisible(false)
+      changePreviewVisible(false)
       setShowExportIssues(true)
       notify({
         title: "Fakturu zatím nejde exportovat",
@@ -1092,7 +1226,7 @@ function App() {
     setShowExportIssues(false)
 
     if (!previewVisible) {
-      setPreviewVisible(true)
+      changePreviewVisible(true)
       notify({
         title: "Zkontroluj náhled",
         description:
@@ -1119,29 +1253,39 @@ function App() {
       return
     }
 
-    if (!user) {
+    const container = document.getElementById("invoice-print")
+    if (!container) return
+    setSyncing(true)
+    setPdfDownload(null)
+    try {
+      const pdf = await createInvoicePdf(container)
+      const download = { url: URL.createObjectURL(pdf), name: buildInvoicePdfFileName(draft) }
+      setPdfDownload(download)
+      const link = document.createElement("a")
+      link.href = download.url
+      link.download = download.name
+      document.body.append(link)
+      link.click()
+      link.remove()
       notify({
-        title: "Export bez databázového záznamu",
-        description:
-          "Tisk se spustí, ale stav exportu se uloží až u přihlášené a uložené faktury.",
+        title: "PDF je připravené",
+        description: "Pokud se soubor nestáhl automaticky, použij Stáhnout PDF v náhledu.",
       })
-      printInvoicePdf(draft)
+    } catch (error) {
+      showError("Vytvoření PDF selhalo", error)
+      setSyncing(false)
       return
     }
 
     try {
-      setSyncing(true)
-      const savedDraft = await saveInvoice(draft, user)
-      const exportedDraft = await markInvoiceExported(savedDraft.id!)
-      applySyncedDraft(exportedDraft)
-      await refreshSavedInvoices()
-      notify({
-        title: "Faktura označena jako exportovaná",
-        description: `Doklad ${exportedDraft.invoiceNumber} má uložený čas exportu. Název PDF: ${buildInvoicePdfFileName(exportedDraft)}`,
-      })
-      printInvoicePdf(exportedDraft)
+      if (user) {
+        const savedDraft = await saveInvoice(draft, user)
+        const exportedDraft = await markInvoiceExported(savedDraft.id!)
+        applySyncedDraft(exportedDraft)
+        await refreshSavedInvoices()
+      }
     } catch (error) {
-      showError("Export faktury selhal", error)
+      showError("PDF je připravené, ale zápis exportu do databáze selhal", error)
     } finally {
       setSyncing(false)
     }
@@ -1160,7 +1304,7 @@ function App() {
     }
     applySyncedDraft(nextDraft)
     setView("editor")
-    setPreviewVisible(false)
+    changePreviewVisible(false)
     setShowExportIssues(false)
     notify({
       title: "Nová faktura",
@@ -1188,6 +1332,7 @@ function App() {
       setDraft({
         ...loaded,
         id: undefined,
+        crm: undefined,
         invoiceNumber: nextNumber,
         issueDate,
         dueDate: due.toISOString().slice(0, 10),
@@ -1198,7 +1343,7 @@ function App() {
         lastRemindedAt: null,
       })
       setView("editor")
-      setPreviewVisible(false)
+      changePreviewVisible(false)
       setShowExportIssues(false)
       notify({
         title: "Faktura duplikována",
@@ -1237,11 +1382,6 @@ function App() {
     </>
   ) : null
 
-  const reminderHref = buildReminderMailtoHrefForDraft(
-    draft,
-    supplierSettings.name
-  )
-
   const editorActions = user ? (
     <>
       {/* Mobile + tablet: compact — save/PDF live in the bottom action bar */}
@@ -1258,7 +1398,7 @@ function App() {
           variant="outline"
           size="icon"
           aria-label={previewVisible ? "Skrýt náhled" : "Zobrazit náhled"}
-          onClick={() => setPreviewVisible((current) => !current)}
+          onClick={() => changePreviewVisible(!previewVisible)}
         >
           {previewVisible ? <EyeOffIcon /> : <EyeIcon />}
         </Button>
@@ -1291,19 +1431,7 @@ function App() {
               <PrinterIcon />
               Export / PDF
             </DropdownMenuItem>
-            {reminderHref ? (
-              <DropdownMenuItem asChild>
-                <a href={reminderHref}>
-                  <MailIcon />
-                  E-mail
-                </a>
-              </DropdownMenuItem>
-            ) : (
-              <DropdownMenuItem disabled>
-                <MailIcon />
-                E-mail
-              </DropdownMenuItem>
-            )}
+            <DropdownMenuItem onClick={handleGmailInvoice} disabled={syncing}><MailIcon/> E-mail</DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem onClick={handleOpenSettings}>
               <SettingsIcon />
@@ -1347,7 +1475,7 @@ function App() {
             <Button
               variant="outline"
               size="icon"
-              onClick={() => setPreviewVisible((current) => !current)}
+              onClick={() => changePreviewVisible(!previewVisible)}
             >
               {previewVisible ? <EyeOffIcon /> : <EyeIcon />}
             </Button>
@@ -1373,19 +1501,7 @@ function App() {
           <PrinterIcon data-icon="inline-start" />
           Export / PDF
         </Button>
-        {reminderHref ? (
-          <Button variant="outline" asChild>
-            <a href={reminderHref}>
-              <MailIcon data-icon="inline-start" />
-              E-mail
-            </a>
-          </Button>
-        ) : (
-          <Button variant="outline" disabled>
-            <MailIcon data-icon="inline-start" />
-            E-mail
-          </Button>
-        )}
+        <Button variant="outline" onClick={handleGmailInvoice} disabled={syncing}><MailIcon data-icon="inline-start"/> E-mail</Button>
         <Tooltip>
           <TooltipTrigger asChild>
             <Button variant="outline" size="icon" onClick={resetDraft}>
@@ -1646,7 +1762,7 @@ function App() {
   if (view === "dashboard") {
     return (
       <AppShell actions={dashboardActions} userEmail={user.email}>
-        <main className="mx-auto flex max-w-[1500px] flex-col gap-4 p-4 md:gap-5 md:p-6">
+        <main className="mx-auto flex w-full min-w-0 max-w-[1500px] flex-col gap-3 p-3 sm:p-4 md:gap-5 md:p-6">
           <Button
             variant="outline"
             className="min-h-11 w-full justify-start sm:w-auto sm:self-start"
@@ -1655,7 +1771,10 @@ function App() {
             <SettingsIcon data-icon="inline-start" />
             Nastavení dodavatele a účtu
           </Button>
-          <InvoiceStatsCard invoices={savedInvoices} />
+          {savedInvoices.some(inv=>inv.gmail_message_key && !inv.sent_at) && <Button variant="outline" onClick={()=>void checkGoogleSent(true)}><MailIcon/> Ověřit odeslání v Gmailu</Button>}
+          <ReorderableSections storageKey="dashboard-main" className="gap-3 md:gap-5" items={[
+            {id:"stats",label:"Přehled",content:<InvoiceStatsCard invoices={savedInvoices} />},
+            {id:"follow-up",label:"K řešení",content:
           <InvoiceFollowUpCard
             invoices={savedInvoices}
             supplierName={supplierSettings.name}
@@ -1664,8 +1783,8 @@ function App() {
             onCopyReminder={handleCopyReminder}
             onLoad={handleLoadInvoice}
             onTogglePaid={handleTogglePaid}
-          />
-          <BankTransactionsCard
+          />},
+            {id:"bank",label:"Platby z banky",content:<BankTransactionsCard
             importPreview={bankImportPreview}
             imports={bankTransactions}
             invoices={savedInvoices}
@@ -1678,18 +1797,20 @@ function App() {
             onLinkTransaction={handleLinkTransaction}
             onLoadInvoice={handleLoadInvoice}
             onMarkPaid={(invoiceId) => handleTogglePaid(invoiceId, true)}
-          />
-          <SavedInvoicesCard
+          />},
+            {id:"saved-invoices",label:"Uložené faktury",content:<SavedInvoicesCard
             activeInvoiceId={draft.id}
             invoices={savedInvoices}
-            supplierName={supplierSettings.name}
             isLoading={savedInvoicesLoading}
+            supplierName={supplierSettings.name}
             onDelete={handleDeleteInvoice}
+            onHide={handleHideInvoice}
             onDuplicate={handleDuplicateInvoice}
             onLoad={handleLoadInvoice}
             onMarkSent={handleMarkSent}
             onTogglePaid={handleTogglePaid}
-          />
+          />},
+          ]} />
         </main>
       </AppShell>
     )
@@ -1742,6 +1863,12 @@ function App() {
             </CardAction>
           </CardHeader>
           <CardContent className="flex flex-col gap-5">
+            {draft.crm && <div className="invoice-crm-details min-w-0 rounded-lg border p-3 text-sm">
+              <CrmSourceBadge source={draft.crm.source} />
+              <p className="mt-2 break-words">Zakázka CRM: {draft.crm.jobId}{draft.crm.startDate ? ` · Zahájení ${formatDate(draft.crm.startDate)}` : ""}</p>
+              {draft.crm.plannedWork && <p className="mt-2 whitespace-pre-wrap break-words">{draft.crm.plannedWork}</p>}
+              {draft.status === "draft" && <p className="mt-2 text-xs text-muted-foreground">Plánované práce nejsou potvrzené výkony. Doplň skutečné položky před dokončením faktury.</p>}
+            </div>}
             {showExportIssues && invoiceValidationIssues.length > 0 ? (
               <Alert variant="destructive">
                 <AlertTitle>Před exportem oprav tyhle věci</AlertTitle>
@@ -2040,7 +2167,7 @@ function App() {
               <CardHeader>
                 <CardTitle>Ceník úkonů</CardTitle>
                 <CardDescription>
-                  Položka se přidá na fakturu jedním kliknutím.
+                  Položka se přidá na fakturu jedním kliknutím. Nejpoužívanější se řadí nahoru.
                 </CardDescription>
                 <CardAction>
                   <a
@@ -2083,6 +2210,13 @@ function App() {
                       </SelectContent>
                     </Select>
                   </Field>
+                  <Field>
+                    <FieldLabel htmlFor="price-sort">Řazení ceníku</FieldLabel>
+                    <select id="price-sort" className="h-10 w-full min-w-0 rounded-md border bg-background px-2 text-sm text-foreground" value={priceSort} onChange={event=>setPriceSort(event.target.value)}>
+                      <option value="usage">Nejpoužívanější</option>
+                      <option value="catalog">Původní pořadí</option>
+                    </select>
+                  </Field>
                 </FieldGroup>
 
                 <div className="pr-1 lg:max-h-[66svh] lg:overflow-y-auto">
@@ -2097,7 +2231,7 @@ function App() {
                           <li
                             key={item.id}
                             className={cn(
-                              "grid grid-cols-[minmax(0,1fr)_auto] gap-3 rounded-xl border p-3 transition-opacity",
+                              "grid grid-cols-1 min-[400px]:grid-cols-[minmax(0,1fr)_auto] gap-2 rounded-xl border p-3 transition-opacity",
                               isSelected ? "opacity-100 ring-2 ring-white/40" : "opacity-90 hover:opacity-100"
                             )}
                             style={{
@@ -2106,7 +2240,7 @@ function App() {
                             }}
                           >
                             <div className="min-w-0">
-                              <p className="text-sm leading-snug font-semibold text-white drop-shadow-sm">
+                              <p className="break-words text-sm leading-snug font-semibold text-white drop-shadow-sm">
                                 {item.name}
                               </p>
                               <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -2122,7 +2256,7 @@ function App() {
                               </div>
                             </div>
                             {selectedLine ? (
-                              <div className="flex h-10 shrink-0 items-center gap-1 rounded-full border border-white/30 bg-black/20 p-1">
+                              <div className="flex h-auto min-h-10 w-fit max-w-full flex-wrap items-center gap-1 rounded-full border border-white/30 bg-black/20 p-1">
                                 <Button
                                   size="icon"
                                   variant="ghost"
@@ -2188,12 +2322,15 @@ function App() {
         <InvoicePreviewOverlay
           draft={draft}
           fileName={exportFileName}
+          pdfDownload={pdfDownload}
           isExporting={syncing}
           qrDataUrl={qrImage.value === paymentQrString ? qrImage.url : ""}
           supplierSettings={supplierSettings}
           total={total}
-          onClose={() => setPreviewVisible(false)}
+          onClose={() => changePreviewVisible(false)}
           onExport={handleExportInvoice}
+          onEmail={handleGmailInvoice}
+          gmailLink={gmailLink}
         />
       ) : null}
       <MobileEditorActionBar
@@ -2529,7 +2666,7 @@ function AppShell({
             ) : null}
           </div>
           {actions ? (
-            <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5 sm:gap-2">
+            <div className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1.5 sm:gap-2">
               {actions}
             </div>
           ) : null}
@@ -2628,16 +2765,10 @@ function InvoiceStatsCard({ invoices }: { invoices: InvoiceSummary[] }) {
   const stats = useMemo(() => createInvoiceStats(invoices), [invoices])
 
   return (
-    <Card className="app-panel">
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <CircleDollarSignIcon data-icon="inline-start" />
-          Přehled
-        </CardTitle>
-        <CardDescription>Rychlý stav uložených faktur.</CardDescription>
-      </CardHeader>
+    <CollapsibleSection panel storageKey="stats" title="Přehled" icon={<CircleDollarSignIcon className="size-4 shrink-0"/>}
+      summary={<Badge variant="secondary">{formatInvoiceCount(invoices.length)} celkem</Badge>} description="Rychlý stav uložených faktur.">
       <CardContent className="flex flex-col gap-3">
-        <div className="grid grid-cols-2 gap-3 xl:grid-cols-3">
+        <div className="grid min-w-0 grid-cols-1 gap-2 min-[340px]:grid-cols-2 xl:grid-cols-3">
           <StatTile
             label="Doma"
             tone="success"
@@ -2693,7 +2824,7 @@ function InvoiceStatsCard({ invoices }: { invoices: InvoiceSummary[] }) {
           </Badge>
         </div>
       </CardContent>
-    </Card>
+    </CollapsibleSection>
   )
 }
 
@@ -2718,28 +2849,8 @@ function InvoiceFollowUpCard({
   const hasOverdue = followUps.some((item) => item.urgency === "overdue")
 
   return (
-    <Card className="app-panel">
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <MessageSquareTextIcon data-icon="inline-start" />K řešení
-        </CardTitle>
-        <CardDescription>
-          Faktury po splatnosti a blížící se platby.
-        </CardDescription>
-        <CardAction>
-          <Badge
-            variant={
-              hasOverdue
-                ? "destructive"
-                : followUps.length
-                  ? "secondary"
-                  : "outline"
-            }
-          >
-            {formatInvoiceCount(followUps.length)}
-          </Badge>
-        </CardAction>
-      </CardHeader>
+    <CollapsibleSection panel storageKey="follow-up" title="K řešení" icon={<MessageSquareTextIcon className="size-4 shrink-0"/>}
+      summary={<Badge variant={hasOverdue ? "destructive" : "secondary"}>{formatInvoiceCount(followUps.length)}</Badge>} description="Faktury po splatnosti a blížící se platby.">
       <CardContent className="flex flex-col gap-3">
         {isLoading ? (
           <div className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
@@ -2750,8 +2861,15 @@ function InvoiceFollowUpCard({
             Žádná odeslaná faktura není po splatnosti ani do týdne splatná.
           </div>
         ) : (
-          <ul className="flex flex-col gap-2">
-            {followUps.map(({ daysUntilDue, invoice, urgency }) => {
+          <ReorderableSections storageKey="follow-up-groups" className="gap-2" items={ (["overdue", "soon"] as const).map(group => {
+              const items = followUps.filter(item => item.urgency === group)
+              const title=group === "overdue" ? "Po splatnosti" : "Blíží se splatnost"
+              return {id:group,label:title,hidden:items.length===0,content:items.length ? <CollapsibleSection storageKey={`follow-up-${group}`}
+                title={title}
+                className={group === "overdue" ? "invoice-row-overdue" : "invoice-row-issued"}
+                summary={<><Badge variant="outline">{items.length}</Badge><span className="font-medium tabular-nums">{formatCurrency(items.reduce((sum,item)=>sum+Number(item.invoice.total_amount),0))}</span></>}>
+          <ul className="flex min-w-0 flex-col gap-2 p-2">
+            {items.map(({ daysUntilDue, invoice, urgency }) => {
               const contactLine = formatInvoiceContactLine(invoice)
               const mailtoHref = buildReminderMailtoHref(invoice, supplierName)
               const smsHref = buildReminderSmsHref(invoice, supplierName)
@@ -2766,7 +2884,7 @@ function InvoiceFollowUpCard({
                       "border-destructive/30 bg-destructive/5"
                   )}
                 >
-                  <div className="flex flex-col gap-3 md:grid md:grid-cols-[minmax(0,1fr)_auto] md:items-center">
+                  <div className="flex flex-col gap-3 xl:grid xl:grid-cols-[minmax(0,1fr)_minmax(0,auto)] xl:items-center">
                     <button
                       type="button"
                       className="min-w-0 text-left"
@@ -2797,17 +2915,17 @@ function InvoiceFollowUpCard({
                       <p className="mt-1 truncate text-sm font-medium">
                         {invoice.project_title || invoice.customer_name}
                       </p>
-                      <p className="mt-1 text-xs text-muted-foreground">
+                      <p className="mt-1 break-words text-xs text-muted-foreground">
                         {formatCurrency(Number(invoice.total_amount) || 0)} ·
                         splatnost {formatDate(invoice.due_date)}
                       </p>
                       {contactLine ? (
-                        <p className="mt-1 text-xs text-muted-foreground">
+                        <p className="mt-1 break-words text-xs text-muted-foreground">
                           {contactLine}
                         </p>
                       ) : null}
                     </button>
-                    <div className="flex flex-wrap gap-2 md:justify-end">
+                    <div className="flex min-w-0 flex-wrap gap-2 xl:justify-end">
                       {mailtoHref ? (
                         <Button size="sm" variant="outline" asChild>
                           <a href={mailtoHref}>
@@ -2866,9 +2984,11 @@ function InvoiceFollowUpCard({
               )
             })}
           </ul>
+              </CollapsibleSection> : null}
+            })} />
         )}
       </CardContent>
-    </Card>
+    </CollapsibleSection>
   )
 }
 
@@ -2972,22 +3092,8 @@ function BankTransactionsCard({
   const matchedCount = categorizedImports.filter((item) => item.invoice).length
 
   return (
-    <Card className="app-panel">
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <BanknoteIcon data-icon="inline-start" />
-          Platby z banky
-        </CardTitle>
-        <CardDescription>
-          Import XML výpisu z Air Bank a kontrola plateb podle variabilního
-          symbolu.
-        </CardDescription>
-        <CardAction>
-          <Badge variant={actionableItems.length ? "destructive" : "outline"}>
-            {actionableItems.length} čeká
-          </Badge>
-        </CardAction>
-      </CardHeader>
+    <CollapsibleSection panel storageKey="bank" title="Platby z banky" icon={<BanknoteIcon className="size-4 shrink-0"/>}
+      summary={<Badge variant={actionableItems.length ? "destructive" : "outline"}>{actionableItems.length} čeká</Badge>} description="Import XML výpisu z Air Bank a kontrola plateb podle variabilního symbolu.">
       <CardContent className="flex flex-col gap-3">
         <FieldGroup>
           <Field>
@@ -3321,7 +3427,7 @@ function BankTransactionsCard({
           </>
         )}
       </CardContent>
-    </Card>
+    </CollapsibleSection>
   )
 }
 
@@ -3378,12 +3484,12 @@ function StatTile({
   }[tone]
 
   return (
-    <div className="rounded-xl border bg-background/45 p-3 sm:p-4">
+    <div className="min-w-0 rounded-xl border bg-background/45 p-3 sm:p-4">
       <div className="flex items-center gap-2">
         <span className={cn("size-2.5 shrink-0 rounded-full sm:size-3", toneClass)} />
         <p className="text-xs font-medium text-muted-foreground sm:text-sm">{label}</p>
       </div>
-      <p className="mt-2 text-xl leading-tight font-semibold tabular-nums sm:mt-5 sm:text-2xl md:text-3xl">
+      <p className="mt-2 break-words text-lg leading-tight font-semibold tabular-nums sm:mt-4 sm:text-2xl md:text-3xl">
         {value}
       </p>
       <p className="mt-0.5 text-xs text-muted-foreground">{detail}</p>
@@ -3394,6 +3500,7 @@ function StatTile({
 type SortKey =
   | "invoice_number"
   | "project_title"
+  | "customer_name"
   | "project_subtitle"
   | "issue_date"
   | "due_date"
@@ -3702,12 +3809,20 @@ function SortHeader({
   )
 }
 
-function SavedInvoicesCard({
+function CrmSourceBadge({source}: {source?: "calendar" | "email" | null}) {
+  return <span className="inline-flex max-w-full flex-wrap items-center gap-1">
+    <Badge variant="outline" className="invoice-crm-badge">Automaticky z CRM</Badge>
+    {source && <Badge variant="outline" className="whitespace-normal">{source === "email" ? "Z e-mailu" : "Z kalendáře"}</Badge>}
+  </span>
+}
+
+export function SavedInvoicesCard({
   activeInvoiceId,
   invoices,
-  supplierName,
   isLoading,
+  supplierName,
   onDelete,
+  onHide,
   onDuplicate,
   onLoad,
   onMarkSent,
@@ -3715,17 +3830,40 @@ function SavedInvoicesCard({
 }: {
   activeInvoiceId?: string
   invoices: InvoiceSummary[]
-  supplierName: string
   isLoading: boolean
+  supplierName: string
   onDelete: (id: string) => void
+  onHide: (id: string, hidden: boolean) => void
   onDuplicate: (id: string) => void
   onLoad: (id: string) => void
   onMarkSent: (id: string) => void
   onTogglePaid: (id: string, isPaid: boolean) => void
 }) {
   const [search, setSearch] = useState("")
-  const [sortKey, setSortKey] = useState<SortKey>("issue_date")
-  const [sortDir, setSortDir] = useState<SortDir>("desc")
+  const [grouping, setGrouping] = useState(() => localStorage.getItem("invoice-grouping") !== "flat" ? "status" : "flat")
+  useEffect(() => { localStorage.setItem("invoice-grouping", grouping) }, [grouping])
+  const sortOptions: { value: SortKey; label: string }[] = [
+    {value:"issue_date",label:"Datum vystavení"}, {value:"due_date",label:"Splatnost"},
+    {value:"project_title",label:"Název zakázky"}, {value:"customer_name",label:"Odběratel"},
+    {value:"invoice_number",label:"Číslo faktury"}, {value:"total_amount",label:"Částka"},
+    {value:"project_subtitle",label:"Místo"}, {value:"status",label:"Stav"}, {value:"exported_at",label:"Export"}
+  ]
+  const [sortKey, setSortKey] = useState<SortKey>(() => {
+    const saved = localStorage.getItem("invoice-sort-key")
+    return sortOptions.some(o => o.value === saved) ? saved as SortKey : "issue_date"
+  })
+  const [sortDir, setSortDir] = useState<SortDir>(() => localStorage.getItem("invoice-sort-dir") === "asc" ? "asc" : "desc")
+  const [visibility, setVisibility] = useState(() => localStorage.getItem("invoice-visibility") || "active")
+  const [sourceFilter, setSourceFilter] = useState(() => localStorage.getItem("invoice-source-filter") || "all")
+  const [statusFilter, setStatusFilter] = useState(() => localStorage.getItem("invoice-status-filter") || "all")
+  useEffect(() => {
+    localStorage.setItem("invoice-sort-key", sortKey)
+    localStorage.setItem("invoice-sort-dir", sortDir)
+    localStorage.setItem("invoice-visibility", visibility)
+    localStorage.setItem("invoice-status-filter", statusFilter)
+    localStorage.setItem("invoice-source-filter", sourceFilter)
+  }, [sortKey, sortDir, visibility, statusFilter, sourceFilter])
+  const hiddenCount = invoices.filter(inv => inv.hidden_at || inv.status === "paid").length
 
   function handleSort(key: SortKey) {
     if (sortKey === key) {
@@ -3738,17 +3876,25 @@ function SavedInvoicesCard({
 
   const filtered = useMemo(() => {
     const q = search.trim().toLocaleLowerCase("cs-CZ")
+    const visible = invoices.filter(inv => {
+      const hidden = Boolean(inv.hidden_at) || inv.status === "paid"
+      return (visibility === "all" || (visibility === "hidden" ? hidden : !hidden))
+        && (statusFilter === "all" || getInvoiceStatusLabel(inv) === statusFilter)
+        && (sourceFilter === "all" || (sourceFilter === "crm" ? Boolean(inv.crm_job_id) : !inv.crm_job_id))
+    })
     const list = q
-      ? invoices.filter(
+      ? visible.filter(
           (inv) =>
             inv.invoice_number.toLocaleLowerCase("cs-CZ").includes(q) ||
+            inv.customer_name.toLocaleLowerCase("cs-CZ").includes(q) ||
             (inv.project_title ?? "").toLocaleLowerCase("cs-CZ").includes(q) ||
             (inv.project_subtitle ?? "")
               .toLocaleLowerCase("cs-CZ")
               .includes(q) ||
-            getInvoiceStatusLabel(inv).toLocaleLowerCase("cs-CZ").includes(q)
+            getInvoiceStatusLabel(inv).toLocaleLowerCase("cs-CZ").includes(q) ||
+            Boolean(inv.crm_job_id && (inv.crm_job_id.toLocaleLowerCase("cs-CZ").includes(q) || "automaticky z crm".includes(q)))
         )
-      : invoices
+      : visible
 
     return [...list].sort((a, b) => {
       let av: string | number
@@ -3757,6 +3903,8 @@ function SavedInvoicesCard({
       if (sortKey === "total_amount") {
         av = Number(a.total_amount) || 0
         bv = Number(b.total_amount) || 0
+      } else if (sortKey === "status") {
+        av = getInvoiceStatusLabel(a); bv = getInvoiceStatusLabel(b)
       } else {
         av = (a[sortKey] ?? "") as string
         bv = (b[sortKey] ?? "") as string
@@ -3769,58 +3917,14 @@ function SavedInvoicesCard({
 
       return sortDir === "asc" ? cmp : -cmp
     })
-  }, [invoices, search, sortKey, sortDir])
+  }, [invoices, search, sortKey, sortDir, visibility, statusFilter, sourceFilter])
 
-  return (
-    <Card className="app-panel">
-      <CardHeader>
-        <CardTitle>Uložené faktury</CardTitle>
-        <CardDescription>
-          Kliknutí otevře fakturu v editoru. Pravé tlačítko myši zobrazí
-          možnosti.
-        </CardDescription>
-        <CardAction>
-          <Badge variant="secondary">{invoices.length} faktur</Badge>
-        </CardAction>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-3">
-        <div className="relative">
-          <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            className="pr-8 pl-8"
-            placeholder="Hledat fakturu, odběratele, stav…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-          {search ? (
-            <button
-              type="button"
-              className="absolute top-1/2 right-2.5 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-              aria-label="Vymazat hledání"
-              onClick={() => setSearch("")}
-            >
-              <XIcon className="size-4" />
-            </button>
-          ) : null}
-        </div>
-
-        {isLoading ? (
-          <div className="rounded-lg border border-dashed p-6 text-sm text-muted-foreground">
-            Načítám faktury…
-          </div>
-        ) : invoices.length === 0 ? (
-          <div className="rounded-lg border border-dashed p-6 text-sm text-muted-foreground">
-            Zatím nic uloženého. Klikni na Nová faktura a vytvoř první doklad.
-          </div>
-        ) : filtered.length === 0 ? (
-          <div className="rounded-lg border border-dashed p-6 text-sm text-muted-foreground">
-            Žádná faktura neodpovídá hledání.
-          </div>
-        ) : (
+  function renderInvoiceList(items: InvoiceSummary[]) {
+    return (
           <>
             {/* Mobile: card list */}
-            <ul className="flex flex-col gap-2 md:hidden">
-              {filtered.map((invoice) => {
+            <ul className="flex min-w-0 flex-col gap-2 xl:hidden">
+              {items.map((invoice) => {
                 const isPaid = invoice.status === "paid"
                 const isDraft = invoice.status === "draft"
                 const isActive = activeInvoiceId === invoice.id
@@ -3844,21 +3948,21 @@ function SavedInvoicesCard({
                       className="w-full p-3 text-left"
                       onClick={() => onLoad(invoice.id)}
                     >
-                      <div className="flex items-start justify-between gap-2">
-                        <span className="leading-tight font-medium">
+                      <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-2 gap-y-1">
+                        <span className="min-w-0 break-all leading-tight font-medium">
                           {invoice.invoice_number}
                         </span>
-                        <span className="shrink-0 font-semibold tabular-nums">
+                        <span className="max-w-full break-words font-semibold tabular-nums">
                           {formatCurrency(Number(invoice.total_amount))}
                         </span>
                       </div>
                       {invoice.project_title ? (
-                        <p className="mt-0.5 truncate text-sm font-medium">
+                        <p className="mt-0.5 break-words text-sm font-medium">
                           {invoice.project_title}
                         </p>
                       ) : null}
                       {invoice.project_subtitle ? (
-                        <p className="mt-0 truncate text-xs text-muted-foreground">
+                        <p className="mt-0 break-words text-xs text-muted-foreground">
                           {invoice.project_subtitle}
                         </p>
                       ) : null}
@@ -3869,6 +3973,10 @@ function SavedInvoicesCard({
                         </Badge>
                         {isInvoicePaidLate(invoice) && <Badge variant="outline" className="invoice-late-badge">Pozdní úhrada</Badge>}
                         {isPaid && <span className="text-xs text-muted-foreground">{invoice.paid_at ? formatDate(invoice.paid_at) : "Datum úhrady neznámé"}</span>}
+                        {invoice.crm_job_id && <CrmSourceBadge source={invoice.crm_import_source} />}
+                        {invoice.hidden_at && <Badge variant="outline">Skrytá</Badge>}
+                        {invoice.google_drive_file_id && <Badge variant="outline">Na Disku</Badge>}
+                        {invoice.sent_at && <span className="text-xs">Odesláno {formatDateTime(invoice.sent_at)}</span>}
                         {invoice.exported_at ? (
                           <Badge variant="secondary">exportováno</Badge>
                         ) : null}
@@ -3882,11 +3990,12 @@ function SavedInvoicesCard({
                         </span>
                       </div>
                     </button>
-                    <div className="flex flex-wrap items-center gap-1 border-t px-3 py-2">
+                    {invoice.google_drive_file_id && <a className="block px-3 pb-2 text-xs underline" target="_blank" rel="noreferrer" href={`https://drive.google.com/open?id=${encodeURIComponent(invoice.google_drive_file_id)}`}>Otevřít PDF na Disku</a>}
+                    <div className="flex min-w-0 flex-wrap items-center gap-1 border-t px-3 py-2">
                       <Button
                         size="sm"
                         variant="outline"
-                        className="h-9 flex-1"
+                        className="h-9 min-w-fit flex-1"
                         onClick={() => onLoad(invoice.id)}
                       >
                         <PencilIcon className="size-4" />
@@ -3967,12 +4076,12 @@ function SavedInvoicesCard({
                           </DropdownMenuItem>
                           <DropdownMenuSeparator />
                           <DropdownMenuItem
-                            variant="destructive"
-                            onClick={() => onDelete(invoice.id)}
+                            onClick={() => onHide(invoice.id, !invoice.hidden_at)}
                           >
-                            <Trash2Icon className="size-4" />
-                            Smazat
+                            <EyeOffIcon className="size-4" />
+                            {invoice.hidden_at ? "Zrušit ruční skrytí" : "Skrýt fakturu"}
                           </DropdownMenuItem>
+                          <DropdownMenuItem variant="destructive" onClick={() => onDelete(invoice.id)}><Trash2Icon className="size-4" /> Smazat</DropdownMenuItem>
                         </DropdownMenuContent>
                       </DropdownMenu>
                     </div>
@@ -3982,8 +4091,8 @@ function SavedInvoicesCard({
             </ul>
 
             {/* Desktop: sortable table with context menu */}
-            <div className="hidden overflow-x-auto rounded-xl border bg-background/30 md:block">
-              <Table>
+            <div className="hidden min-w-0 overflow-x-auto rounded-xl border bg-background/30 xl:block">
+              <Table className="invoice-list-table">
                 <TableHeader>
                   <TableRow className="text-muted-foreground">
                     <TableHead>
@@ -4062,7 +4171,7 @@ function SavedInvoicesCard({
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {filtered.map((invoice) => {
+                  {items.map((invoice) => {
                     const isPaid = invoice.status === "paid"
                     const isDraft = invoice.status === "draft"
                     const isWaitingForSend = isInvoiceWaitingForSend(invoice)
@@ -4083,8 +4192,8 @@ function SavedInvoicesCard({
                             data-active={activeInvoiceId === invoice.id}
                             onClick={() => onLoad(invoice.id)}
                           >
-                            <TableCell className="font-medium">
-                              <span className="flex items-center gap-2">
+                            <TableCell className="max-w-32 whitespace-normal break-all font-medium">
+                              <span className="flex flex-wrap items-center gap-2">
                                 {invoice.invoice_number}
                                 {activeInvoiceId === invoice.id ? (
                                   <Badge
@@ -4096,12 +4205,12 @@ function SavedInvoicesCard({
                                 ) : null}
                               </span>
                             </TableCell>
-                            <TableCell className="max-w-52 truncate">
+                            <TableCell className="max-w-52 whitespace-normal break-words">
                               {invoice.project_title || (
                                 <span className="text-muted-foreground">—</span>
                               )}
                             </TableCell>
-                            <TableCell className="max-w-36 truncate text-muted-foreground">
+                            <TableCell className="max-w-36 whitespace-normal break-words text-muted-foreground">
                               {invoice.project_subtitle || "—"}
                             </TableCell>
                             <TableCell className="whitespace-nowrap tabular-nums">
@@ -4124,6 +4233,10 @@ function SavedInvoicesCard({
                               </Badge>
                               {isInvoicePaidLate(invoice) && <Badge variant="outline" className="invoice-late-badge">Pozdní úhrada</Badge>}
                               {isPaid && <span className="block text-xs text-muted-foreground">{invoice.paid_at ? formatDate(invoice.paid_at) : "Datum úhrady neznámé"}</span>}
+                              {invoice.crm_job_id && <div className="mt-1"><CrmSourceBadge source={invoice.crm_import_source} /></div>}
+                              {invoice.hidden_at && <span className="block text-xs">Skrytá</span>}
+                              {invoice.sent_at && <span className="block text-xs">{formatDateTime(invoice.sent_at)}</span>}
+                              {invoice.google_drive_file_id && <a className="block text-xs underline" target="_blank" rel="noreferrer" onClick={e=>e.stopPropagation()} href={`https://drive.google.com/open?id=${encodeURIComponent(invoice.google_drive_file_id)}`}>PDF na Disku</a>}
                             </TableCell>
                             <TableCell>
                               {invoice.exported_at ? (
@@ -4159,18 +4272,7 @@ function SavedInvoicesCard({
                             <CopyIcon className="size-4" />
                             Duplikovat
                           </ContextMenuItem>
-                          {invoice.contact_email ? (
-                            <ContextMenuItem asChild>
-                              <a
-                                href={
-                                  buildReminderMailtoHref(invoice, supplierName) ?? undefined
-                                }
-                              >
-                                <MailIcon className="size-4" />
-                                Otevřít v e-mailu
-                              </a>
-                            </ContextMenuItem>
-                          ) : null}
+                          {invoice.contact_email && <ContextMenuItem asChild><a href={buildReminderMailtoHref(invoice,supplierName) ?? undefined}><MailIcon/> E-mail – upomínka</a></ContextMenuItem>}
                           <ContextMenuSeparator />
                           {isWaitingForSend ? (
                             <ContextMenuItem
@@ -4192,12 +4294,12 @@ function SavedInvoicesCard({
                           ) : null}
                           {hasWorkflowAction ? <ContextMenuSeparator /> : null}
                           <ContextMenuItem
-                            variant="destructive"
-                            onClick={() => onDelete(invoice.id)}
+                            onClick={() => onHide(invoice.id, !invoice.hidden_at)}
                           >
-                            <Trash2Icon className="size-4" />
-                            Smazat
+                            <EyeOffIcon className="size-4" />
+                            {invoice.hidden_at ? "Zrušit ruční skrytí" : "Skrýt fakturu"}
                           </ContextMenuItem>
+                          <ContextMenuItem variant="destructive" onClick={() => onDelete(invoice.id)}><Trash2Icon className="size-4" /> Smazat</ContextMenuItem>
                         </ContextMenuContent>
                       </ContextMenu>
                     )
@@ -4206,27 +4308,117 @@ function SavedInvoicesCard({
               </Table>
             </div>
           </>
+    )
+  }
+
+  return (
+    <CollapsibleSection panel storageKey="saved-invoices" title="Uložené faktury"
+      summary={<Badge variant="secondary">{filtered.length} / {invoices.length}</Badge>}
+      description="Kliknutí otevře fakturu v editoru. Pravé tlačítko myši zobrazí možnosti.">
+      <CardContent className="flex flex-col gap-3">
+        <div className="relative">
+          <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            className="pr-8 pl-8"
+            placeholder="Hledat fakturu, odběratele, stav…"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+          {search ? (
+            <button
+              type="button"
+              className="absolute top-1/2 right-2.5 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+              aria-label="Vymazat hledání"
+              onClick={() => setSearch("")}
+            >
+              <XIcon className="size-4" />
+            </button>
+          ) : null}
+        </div>
+
+        <div className="grid min-w-0 grid-cols-1 gap-2 min-[340px]:grid-cols-2 xl:grid-cols-6">
+          <label className="grid min-w-0 gap-1 text-xs text-muted-foreground">Zobrazení
+            <select className="h-10 w-full min-w-0 rounded-md border bg-background px-2 text-sm text-foreground" value={visibility} onChange={e => setVisibility(e.target.value)}>
+              <option value="active">Aktivní</option><option value="all">Všechny</option><option value="hidden">Skryté / zaplacené ({hiddenCount})</option>
+            </select>
+          </label>
+          <label className="grid min-w-0 gap-1 text-xs text-muted-foreground">Stav
+            <select className="h-10 w-full min-w-0 rounded-md border bg-background px-2 text-sm text-foreground" value={statusFilter} onChange={e => { setStatusFilter(e.target.value); if (e.target.value === "Zaplaceno" && visibility === "active") setVisibility("all") }}>
+              {["all","Koncept","Připraveno","Odesláno","Po splatnosti","Zaplaceno","Storno"].map(v => <option key={v} value={v}>{v === "all" ? "Všechny stavy" : v}</option>)}
+            </select>
+          </label>
+          <label className="grid min-w-0 gap-1 text-xs text-muted-foreground">Původ
+            <select className="h-10 w-full min-w-0 rounded-md border bg-background px-2 text-sm text-foreground" value={sourceFilter} onChange={e => setSourceFilter(e.target.value)}>
+              <option value="all">Všechny</option><option value="crm">Automaticky z CRM</option><option value="manual">Ručně / ostatní</option>
+            </select>
+          </label>
+          <label className="grid min-w-0 gap-1 text-xs text-muted-foreground">Řadit podle
+            <select className="h-10 w-full min-w-0 rounded-md border bg-background px-2 text-sm text-foreground" value={sortKey} onChange={e => setSortKey(e.target.value as SortKey)}>
+              {sortOptions.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+          </label>
+          <label className="grid min-w-0 gap-1 text-xs text-muted-foreground">Oddíly
+            <select className="h-10 w-full min-w-0 rounded-md border bg-background px-2 text-sm text-foreground" value={grouping} onChange={e => setGrouping(e.target.value)}>
+              <option value="status">Podle stavu</option>
+              <option value="flat">Jeden seznam</option>
+            </select>
+          </label>
+          <label className="grid min-w-0 gap-1 text-xs text-muted-foreground">Pořadí
+            <select className="h-10 w-full min-w-0 rounded-md border bg-background px-2 text-sm text-foreground" value={sortDir} onChange={e => setSortDir(e.target.value as SortDir)}>
+              <option value="desc">Sestupně</option><option value="asc">Vzestupně</option>
+            </select>
+          </label>
+        </div>
+        {isLoading ? (
+          <div className="rounded-lg border border-dashed p-6 text-sm text-muted-foreground">
+            Načítám faktury…
+          </div>
+        ) : invoices.length === 0 ? (
+          <div className="rounded-lg border border-dashed p-6 text-sm text-muted-foreground">
+            Zatím nic uloženého. Klikni na Nová faktura a vytvoř první doklad.
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="rounded-lg border border-dashed p-6 text-sm text-muted-foreground">
+            Žádná faktura neodpovídá nastaveným filtrům.
+          </div>
+        ) : (
+          grouping === "flat" ? renderInvoiceList(filtered) : (
+            <ReorderableSections storageKey="invoice-status-groups" items={["Po splatnosti", "Připraveno", "Odesláno", "Koncept", "Zaplaceno", "Storno"].map((status) => {
+                const items = filtered.filter(inv => getInvoiceStatusLabel(inv) === status)
+                return {id:status,label:status,hidden:items.length===0,content:items.length ? <CollapsibleSection storageKey={`invoices-${status}`} title={status}
+                  className={getInvoiceRowBgClass(items[0])}
+                  summary={<><Badge variant="outline">{items.length}</Badge><span className="font-medium tabular-nums">{formatCurrency(items.reduce((sum,inv)=>sum+Number(inv.total_amount),0))}</span></>}>
+                  <div className="min-w-0 p-2">{renderInvoiceList(items)}</div>
+                </CollapsibleSection> : null}
+              })} />
+          )
         )}
       </CardContent>
-    </Card>
+    </CollapsibleSection>
   )
 }
 
 function InvoicePreviewOverlay({
   draft,
   fileName,
+  pdfDownload,
   isExporting,
   onClose,
   onExport,
+  onEmail,
+  gmailLink,
   qrDataUrl,
   supplierSettings,
   total,
 }: {
   draft: InvoiceDraft
   fileName: string
+  pdfDownload: { url: string; name: string } | null
   isExporting: boolean
   onClose: () => void
   onExport: () => void
+  onEmail: () => void
+  gmailLink: string | null
   qrDataUrl: string
   supplierSettings: SupplierSettings
   total: number
@@ -4245,7 +4437,7 @@ function InvoicePreviewOverlay({
           <p className="truncate text-sm text-muted-foreground">{fileName}</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" onClick={onClose} disabled={isExporting}>
             <EyeOffIcon data-icon="inline-start" />
             Zavřít náhled
           </Button>
@@ -4253,19 +4445,13 @@ function InvoicePreviewOverlay({
             <PrinterIcon data-icon="inline-start" />
             {isExporting ? "Exportuji" : "Export / PDF"}
           </Button>
-          {buildReminderMailtoHrefForDraft(draft, supplierSettings.name) ? (
-            <Button variant="outline" asChild>
-              <a href={buildReminderMailtoHrefForDraft(draft, supplierSettings.name)!}>
-                <MailIcon data-icon="inline-start" />
-                E-mail
-              </a>
-            </Button>
-          ) : (
-            <Button variant="outline" disabled>
-              <MailIcon data-icon="inline-start" />
-              E-mail
+          {pdfDownload && (
+            <Button asChild variant="outline">
+              <a href={pdfDownload.url} download={pdfDownload.name}>Stáhnout PDF</a>
             </Button>
           )}
+          <Button variant="outline" onClick={onEmail} disabled={isExporting}><MailIcon data-icon="inline-start"/> E-mail</Button>
+          {gmailLink && <><Button asChild variant="outline"><a href={gmailLink} target="_blank" rel="noreferrer">Otevřít koncept v Gmailu</a></Button><Button asChild variant="ghost"><a href={gmailLink.split("#")[0]+"#drafts"} target="_blank" rel="noreferrer">Všechny koncepty</a></Button></>}
         </div>
       </div>
       <div className="invoice-stage invoice-preview-stage">
@@ -4369,27 +4555,6 @@ function MobileEditorActionBar({
 }
 
 
-function printInvoicePdf(draft: InvoiceDraft) {
-  const previousTitle = document.title
-  const pdfTitle = buildInvoicePdfFileName(draft).replace(/\.pdf$/i, "")
-  let didRestoreTitle = false
-
-  function restoreTitle() {
-    if (didRestoreTitle) {
-      return
-    }
-
-    didRestoreTitle = true
-    document.title = previousTitle
-    window.removeEventListener("afterprint", restoreTitle)
-  }
-
-  document.title = pdfTitle
-  window.addEventListener("afterprint", restoreTitle, { once: true })
-  window.print()
-  window.setTimeout(restoreTitle, 3000)
-}
-
 function createInvoiceStats(invoices: InvoiceSummary[]) {
   const now = new Date()
   const currentYear = String(now.getFullYear())
@@ -4471,7 +4636,7 @@ function getInvoiceFollowUpItems(
     .map((invoice) => {
       const daysUntilDue = getInvoiceDaysUntilDue(invoice)
 
-      if (daysUntilDue === null || !isInvoiceOpenForPayment(invoice)) {
+      if (invoice.hidden_at || daysUntilDue === null || !isInvoiceOpenForPayment(invoice)) {
         return null
       }
 
@@ -4611,35 +4776,6 @@ function buildReminderMailtoHref(invoice: InvoiceSummary, supplierName: string) 
   const body = encodeURIComponent(buildPaymentReminderText(invoice, supplierName))
 
   return `mailto:${email}?subject=${subject}&body=${body}`
-}
-
-function buildReminderMailtoHrefForDraft(
-  draft: InvoiceDraft,
-  supplierName: string
-): string | null {
-  if (!draft.contactEmail || !draft.id) {
-    return null
-  }
-
-  return buildReminderMailtoHref({
-    id: draft.id,
-    invoice_number: draft.invoiceNumber,
-    customer_name: draft.customerName,
-    contact_name: draft.contactName,
-    contact_email: draft.contactEmail,
-    contact_phone: draft.contactPhone,
-    issue_date: draft.issueDate,
-    due_date: draft.dueDate,
-    project_title: draft.projectTitle,
-    project_subtitle: draft.projectSubtitle,
-    status: draft.status,
-    paid_at: draft.paidAt,
-    total_amount: calculateTotal(draft.lines),
-    exported_at: draft.exportedAt,
-    export_count: draft.exportCount,
-    last_reminded_at: draft.lastRemindedAt,
-    updated_at: "",
-  }, supplierName)
 }
 
 function buildReminderSmsHref(invoice: InvoiceSummary, supplierName: string) {
